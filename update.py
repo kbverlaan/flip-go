@@ -13,7 +13,8 @@ REPO = "kbverlaan/flip-go"
 FILES = ["main.py", "ogs.py", "goban.py", "retro.py", "gtp.py", "judge.py", "review.py", "analyse.py", "paths.py",
          "update.py"]
 HERE = Path(__file__).parent
-VERSION_FILE = HERE / "version.txt"
+VERSION_FILE = HERE / "version.txt"   # laatst gecontroleerde commit op master
+BUILD_FILE = HERE / "build.txt"       # commit waar de geïnstalleerde code van is (label in main.py)
 
 
 def _headers():
@@ -58,10 +59,18 @@ def main():
     for f in dict.fromkeys(list(files) + FILES):
         if f not in new:
             new[f] = get(f)
-    for f, data in new.items():      # pas schrijven als alles compleet binnen is
-        (HERE / f).write_bytes(data)
+    # Pas schrijven als alles compleet binnen is, en alleen wat echt anders is: een commit
+    # die alleen web/ (de server) raakt, laat de code en het versielabel hier ongemoeid.
+    changed = [f for f, data in new.items()
+               if not (HERE / f).exists() or (HERE / f).read_bytes() != data]
+    for f in changed:
+        (HERE / f).write_bytes(new[f])
+    if changed:
+        BUILD_FILE.write_text(sha)
+    elif cur and not BUILD_FILE.exists():
+        BUILD_FILE.write_text(cur)     # eerste keer: het label blijft de commit die er al stond
     VERSION_FILE.write_text(sha)
-    print("flip-go: updated")
+    print("flip-go: updated", changed if changed else "(niets voor dit apparaat)")
 
 
 if __name__ == "__main__":

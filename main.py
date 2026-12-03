@@ -74,8 +74,10 @@ def board_geom(n):
     span = c * (n - 1)
     return c, 4 + (212 - span) // 2, 14 + (212 - span) // 2, max(4, c * 2 // 5 + 1)
 
-_VF = os.path.join(paths.HERE, "version.txt")
-VERSION = open(_VF).read().strip()[:7] if os.path.exists(_VF) else "dev"
+# build.txt = commit van de geïnstalleerde code (update.py); version.txt als die er nog niet is
+_VF = next((f for f in (os.path.join(paths.HERE, n) for n in ("build.txt", "version.txt"))
+            if os.path.exists(f)), None)
+VERSION = open(_VF).read().strip()[:7] if _VF else "dev"
 
 SCALE = 2  # 640x480 venster; op de Flip fullscreen 2x
 A_KEYS = (pygame.K_RETURN, pygame.K_x)

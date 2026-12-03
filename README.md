@@ -29,13 +29,15 @@ The same code runs in three places. The shared modules (`goban`, `gtp`, `judge`,
 
 | Target | Code | How it updates | Version shown |
 |---|---|---|---|
-| Flip (handheld) | `main.py`, `retro.py`, `update.py` + shared modules; launcher in `flip/` | automatically: `update.py` downloads the files in its `FILES` list from the latest `master` at every start | `v <sha>` on the title screen |
-| Mac (desktop app) | same as the Flip | same as the Flip: its launcher also runs `update.py` | `v <sha>` on the title screen |
+| Flip (handheld) | `main.py`, `retro.py`, `update.py` + shared modules; launcher in `flip/` | automatically: at every start `update.py` fetches the files in its `FILES` list from the latest `master` and writes the ones that changed | `v <sha>` on the title screen: the commit its code comes from |
+| Mac (desktop app) | same as the Flip | same as the Flip: its launcher also runs `update.py` | same as the Flip |
 | Server (web) | `web/` + shared modules, in a Docker image | by hand: pull, build, deploy (`web/README.md`) | `v <date>-<sha>` at the bottom of the menu |
 
 A push to `master` reaches the Flip and the Mac at their next start, and the server
 only when it is redeployed. Files under `web/` and `flip/` are never sent by
-`update.py`. Engines, networks and assets are installed by hand on every target.
+`update.py`, so a push that only touches `web/` leaves the Flip and the Mac, and
+their version label, as they were. Engines, networks and assets are installed by
+hand on every target.
 
 Commit messages start with the part they touch: `core:` shared modules (all targets),
 `app:` the pygame app (Flip and Mac), `flip:` the device setup, `web:` the server version.
