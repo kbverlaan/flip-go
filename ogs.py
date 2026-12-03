@@ -505,7 +505,7 @@ class Seeker:
             return None
         pl = g.get("players") or {}
         opp = pl.get("white") if (pl.get("black") or {}).get("id") == me().get("id") else pl.get("black")
-        return {"game": gid, "opp": (opp or {}).get("username", "?"), "speed": speed}
+        return {"game": gid, "opp": (opp or {}).get("username", "?"), "speed": speed, "size": g.get("width")}
 
     def _keepalive(self, live):
         global _jwt

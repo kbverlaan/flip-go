@@ -167,3 +167,14 @@ canvas, img.px { image-rendering: pixelated; image-rendering: crisp-edges; displ
 .kv { display: flex; justify-content: space-between; gap: calc(6 * var(--u)); }
 
 .touch .row .yn { padding: calc(2 * var(--u)) calc(5 * var(--u)); margin-left: calc(3 * var(--u)); box-shadow: inset 0 0 0 var(--u) var(--accent); }
+
+/* popup: er is een pot gestart (over elk scherm, ook midden in een botpot) */
+#pop { position: fixed; inset: 0; z-index: 8; display: flex; align-items: center; justify-content: center;
+       background: rgb(24 32 28 / 0.7); }
+#pop[hidden] { display: none; }
+#pop .box { padding: calc(12 * var(--u)) calc(14 * var(--u)); display: flex; flex-direction: column;
+            gap: calc(8 * var(--u)); align-items: center; min-width: calc(150 * var(--u)); }
+#pop .btns { display: flex; gap: calc(14 * var(--u)); margin-top: calc(4 * var(--u)); }
+#pop [data-k] { cursor: pointer; }
+.touch #pop [data-k] { min-height: 44px; display: inline-flex; align-items: center; padding: 0 calc(8 * var(--u));
+                       box-shadow: inset 0 0 0 var(--u) var(--box-dk); }

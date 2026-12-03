@@ -317,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/state":
                 found = ogs.seeker.found if have_ogs() else None
                 return self._send(200, {"home": home(), "game": cur.state() if cur else None, "found": found})
+            if path == "/api/found":         # alleen de melding: de pagina vraagt dit elke paar seconden
+                return self._send(200, {"found": ogs.seeker.found if have_ogs() else None})
             if path == "/api/games":
                 return self._send(200, your_games())
             if path == "/api/flowers":

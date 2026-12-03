@@ -21,7 +21,7 @@ const PAL = {
 const CLS_COL = { best: "green", good: "olive", inacc: "yellow", mistake: "orange", blunder: "accent" };
 const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
 const css = (k) => `var(--${k.replace("_", "-")})`;
-const app = document.getElementById("app"), foot = document.getElementById("foot");
+const app = document.getElementById("app"), foot = document.getElementById("foot"), pop = document.getElementById("pop");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clip = (s, n) => esc(String(s ?? "").slice(0, n));
 const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--u")) || 2;
@@ -48,7 +48,7 @@ async function api(path, body) {
   }
 }
 let S = null;                // laatste /api/state: {home, game, found}
-async function loadState() { const r = await api("/api/state"); if (r.ok) S = r.data; return S; }
+async function loadState() { const r = await api("/api/state"); if (r.ok) { S = r.data; setFound(S.found); } return S; }
 
 // ---------- scènes (zoals op de Flip: één scherm tegelijk) ----------
 let scene = null, timer = null, gen = 0;
@@ -92,7 +92,12 @@ document.addEventListener("keydown", (ev) => {
   press(k);
 });
 function press(k) {
-  if (k === "Y" && scene.menu && S && S.found) return takeFound();
+  if (!pop.hidden) {                      // popup open: alleen spelen of later
+    if (k === "Y") return takeFound();
+    if (k === "B") { shut = FOUND.game; showPop(); draw(); }
+    return;
+  }
+  if (k === "Y" && scene.menu && FOUND) return takeFound();
   if (scene.key) scene.key(k);
 }
 function onClick(ev) {
@@ -104,6 +109,7 @@ function onClick(ev) {
 }
 app.addEventListener("click", onClick);
 foot.addEventListener("click", onClick);
+pop.addEventListener("click", onClick);
 app.addEventListener("pointerover", (ev) => {      // muis over een regel = de pijl erheen (zoals de cursor)
   if (ev.pointerType !== "mouse") return;            // bij tikken niet: dan verdwijnt het doel van de klik
   const t = ev.target.closest("[data-i]");
@@ -133,8 +139,8 @@ function hints(s) {
   }).join("");
 }
 function drawFoot() {
-  if (scene.menu && S && S.found) {
-    const f = S.found;
+  if (scene.menu && FOUND) {
+    const f = FOUND;
     foot.className = "notice";
     foot.innerHTML = `<div class="hints">${hints(`{Y} play ${f.opp} (${f.speed})`)}</div>`;
     return;
@@ -144,6 +150,7 @@ function drawFoot() {
   foot.innerHTML = `<div class="hints">${scene.foot ? hints(scene.foot()) : ""}</div><div class="status">${st || ""}</div>`;
 }
 async function takeFound() {
+  FOUND = null; pop.hidden = true;
   const r = await api("/api/found", {});
   if (r.ok) go(new GameScene());
   else { await loadState(); draw(); }
@@ -1123,9 +1130,34 @@ function drawTrend(cv, G) {
   G.forEach((g, i) => { if (g.acc != null) px(ctx, g.won ? PAL.green : PAL.accent, X(i) - 2, Y(g.acc) - 2, 5, 5); });
 }
 
+// ---------- melding: er is een pot gestart (zoals de Flip, maar als popup over elk scherm) ----------
+// De server volgt je zoekopdrachten ook als de browser dicht is. De pagina vraagt elke 3 s of er een
+// pot klaarstaat, ook midden in een botpot (die pollt zelf niet als jij aan zet bent).
+// Eén keer geluid per pot; 'later' sluit de popup, de melding onderaan de menu's blijft (Y = spelen).
+let FOUND = null, heardPop = null, shut = null;
+function setFound(f) { FOUND = f || null; showPop(); }
+function showPop() {
+  const f = FOUND;
+  if (!f || f.game === shut) { pop.hidden = true; return; }
+  if (f.game !== heardPop) { heardPop = f.game; sound(); }
+  const what = [f.size && `${f.size}x${f.size}`, f.speed].filter(Boolean).join(" ");
+  pop.innerHTML = `<div class="box"><div class="acc">new game!</div><div>vs ${clip(f.opp, 12)}</div>` +
+    `<div class="dim">${esc(what)}</div><div class="btns"><span data-k="Y">${kb("Y", "play")}</span>` +
+    `<span class="dim" data-k="B">${kb("B", "later")}</span></div></div>`;
+  pop.hidden = false;
+}
+async function watchFound() {
+  if (!document.hidden) {
+    const r = await api("/api/found");
+    if (r.ok) setFound(r.data.found);
+  }
+  setTimeout(watchFound, 3000);
+}
+
 // ---------- start ----------
 (async () => {
   try { await document.fonts.load('8px "P2"'); } catch (e) { /* tekent dan met het reservefont */ }
   await loadState();
+  watchFound();
   go(S && S.game && S.game.phase !== "finished" ? new GameScene() : new TitleScene());
 })();
