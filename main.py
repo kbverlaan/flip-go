@@ -254,9 +254,7 @@ class GamesScene:
             sv = load_save(SAVE)
             bot = saved_bot(sv)
             self._offline = (sv, bot) if bot else None
-            self._local = load_save(LOCAL_SAVE) if local_engine_bot() else None
         rows = [("offline", self._offline)] if self._offline else []
-        rows += [("local", self._local)] if self._local else []
         rows += [("game", g) for g in (self.games or [])]
         rows += [("seek", c) for c in self.seeking]
         return rows
@@ -287,8 +285,6 @@ class GamesScene:
             kind, data = rows[self.sel]
             if kind == "offline":
                 return resume_offline(data[0]) or self
-            if kind == "local":
-                return resume_local(data)
             if kind == "game":
                 return GameScene(data["id"])
             if kind == "seek":
@@ -328,8 +324,6 @@ class GamesScene:
             lab, val, lcol, vcol, size = None, None, None, None, None
             if kind == "offline":
                 lab, val, size = f"vs {data[1][0][:13]}", "offline", data[0].get("size")
-            elif kind == "local":
-                lab, val, size = f"vs {LocalGameScene.opp_name}", "local", data.get("size")
             elif kind == "game":
                 lab, size = f"vs {data['opp'][:13]}", data.get("size")
                 if data["my_turn"] and data.get("left"):
@@ -384,17 +378,16 @@ def set_size(n):
 
 
 class NewGameScene:
-    """Nieuwe pot: daily, live (open challenge), een bot van de bloemenladder, een lokale bot, of
-    met z'n tweeën op dit apparaat. Zonder verbinding staan de online-opties er niet (niet grijs):
-    A blijft gewoon werken."""
+    """Nieuwe pot: daily, live (open challenge), een bot van de bloemenladder of een lokale bot.
+    Zonder verbinding staan de online-opties er niet (niet grijs): A blijft gewoon werken."""
     ONLINE = (("daily", ogs.time_label("daily")),
               ("live", ogs.time_label("live")),
               ("bots", "ogs ladder"))
-    LOCAL = (("offline", "local bot"), ("local", "2 players"))
+    OFFLINE = (("offline", "local bot"),)
 
     @property
     def options(self):
-        return self.LOCAL if _net["down"] else self.ONLINE + self.LOCAL
+        return self.OFFLINE if _net["down"] else self.ONLINE + self.OFFLINE
 
     def __init__(self, back=None):
         self.back = back or GamesScene
@@ -423,8 +416,6 @@ class NewGameScene:
                 return BotScene()
             if self.options[self.sel][0] == "offline":
                 return OfflineScene()
-            if self.options[self.sel][0] == "local":
-                return LocalScene()
             self.busy = True
             self.msg = "posting..."
             threading.Thread(target=self._create, daemon=True).start()
@@ -1007,7 +998,6 @@ class GameScene:
 
 
 SAVE = os.path.join(paths.CONF, "offline.json")
-LOCAL_SAVE = os.path.join(paths.CONF, "local.json")       # pot met z'n tweeën op dit apparaat
 
 
 def opp_rank(name):
@@ -1027,12 +1017,8 @@ def resume_offline(sv):
                                     sv.get("human", 1))
 
 
-def resume_local(sv):
-    return LocalGameScene(sv["size"], sv["moves"], sv.get("handicap", 0))
-
-
 def setup_keys(ev):
-    """Bordmaat (links/rechts) en handicap (X) op OFFLINE en LOCAL. -> True als de toets op ging."""
+    """Bordmaat (links/rechts) en handicap (X) op OFFLINE. -> True als de toets op ging."""
     if ev.key in (pygame.K_LEFT, pygame.K_RIGHT):
         i = BOARD_SIZES.index(new_size) + (1 if ev.key == pygame.K_RIGHT else -1)
         set_size(BOARD_SIZES[i % len(BOARD_SIZES)])
@@ -1046,7 +1032,7 @@ def setup_keys(ev):
 
 
 def draw_setup(s, title):
-    """Kop van OFFLINE en LOCAL: titel, bordmaat, handicap en komi."""
+    """Kop van OFFLINE: titel, bordmaat, handicap en komi."""
     retro.title(s, title)
     hc = handicap_for(new_size)
     komi = f"komi {OfflineGameScene.komi_for(hc):g}"
@@ -1061,11 +1047,6 @@ def draw_engine_status(s, katago):
             retro.status(s, "loading bot...")
     else:
         draw_nowifi(s)
-
-
-def local_engine_bot():
-    """KataGo-instelling voor een pot met z'n tweeën: alleen voor ko/zelfmoord, telling en review."""
-    return next((b for b in gtp.available() if b[1] == "katago"), None)
 
 
 def load_save(path):
@@ -1142,21 +1123,11 @@ class OfflineScene:
 
 class OfflineGameScene(GameScene):
     """Pot tegen een lokale engine; stand in conf/offline.json. Jouw kleur wordt bij een
-    nieuwe pot geloot; met handicap ben je zwart (de stenen zijn voor jou).
-    LocalGameScene hergebruikt dit voor twee spelers via de haakjes hieronder."""
-    SAVE_PATH, SRC, HAS_BOT = SAVE, "off", True
+    nieuwe pot geloot; met handicap ben je zwart (de stenen zijn voor jou)."""
 
     @property
     def opp_name(self):
         return self.bot[0]
-
-    def _mover(self):
-        """Wie de knoppen bedient: hier altijd jij."""
-        return self.human
-
-    def _reply(self):
-        """Na jouw zet of pass: de bot speelt."""
-        self._bot_move()
 
     def _status_msg(self, mine):
         passed = bool(self.moves) and self.moves[-1][0] < 0
@@ -1182,7 +1153,7 @@ class OfflineGameScene(GameScene):
             self.moves = [list(p) for p in review.handicap_stones(size, handicap)]
         self.board = [[0] * size for _ in range(size)]
         self.cx = self.cy = size // 2
-        self.human = 1 if handicap and self.HAS_BOT else human or random.choice((1, 2))
+        self.human = 1 if handicap else human or random.choice((1, 2))
         self.names = ("you", self.opp_name[:8]) if self.human == 1 else (self.opp_name[:8], "you")
         self.me_id, self.black_id = self.human, 1
         self.komi = self.komi_for(handicap)
@@ -1200,7 +1171,7 @@ class OfflineGameScene(GameScene):
             self.eng = gtp.get_engine(self.bot[1], self.bot[2], self.size, self.komi)
             for i, (x, y) in enumerate(self.moves):
                 self.eng.play(goban.letter(goban.color_at(i, self.handicap)), x, y)
-            if self.HAS_BOT and self._turn() != self.human:
+            if self._turn() != self.human:
                 self._bot_move()
             elif self.can_review:
                 self.eng.eval_async()          # stand voor de mens alvast beoordelen (review)
@@ -1228,15 +1199,11 @@ class OfflineGameScene(GameScene):
             how = f"{sc[2:]} points"
         self.result = (winner, how)
         try:
-            os.remove(self.SAVE_PATH)
+            os.remove(SAVE)
         except OSError:
             pass
         self.review = self.analysing = None
-        self._after_finish()
-
-    def _after_finish(self):
-        """Na de pot: review op de achtergrond (LocalGameScene wacht tot je kiest welke kleur jij was)."""
-        threading.Thread(target=self._make_review, daemon=True).start()
+        threading.Thread(target=self._make_review, daemon=True).start()     # review op de achtergrond
 
     def _make_review(self):
         """Na de pot: ontbrekende stellingen aanvullen, alle eigen mistakes/blunders nauwkeuriger
@@ -1275,8 +1242,8 @@ class OfflineGameScene(GameScene):
             ts = int(time.time())
             r.update(size=self.size, bot=self.opp_name, opp_rank=opp_rank(self.opp_name),
                      won=self.result[0] == self.human, human=self.human,
-                     date=time.strftime("%Y-%m-%d"), src=self.SRC, ts=ts)
-            analyse.store(f"{self.SRC}-{ts}", r, [list(m) for m in moves])
+                     date=time.strftime("%Y-%m-%d"), src="off", ts=ts)
+            analyse.store(f"off-{ts}", r, [list(m) for m in moves])
             self.review = r
         except Exception as ex:
             print("review:", ex)
@@ -1298,8 +1265,8 @@ class OfflineGameScene(GameScene):
     def _save(self):
         if self.result:
             return
-        os.makedirs(os.path.dirname(self.SAVE_PATH), exist_ok=True)
-        with open(self.SAVE_PATH, "w") as f:
+        os.makedirs(os.path.dirname(SAVE), exist_ok=True)
+        with open(SAVE, "w") as f:
             json.dump({"bot": self.bot[0], "size": self.size, "moves": self.moves,
                        "handicap": self.handicap, "human": self.human}, f)
 
@@ -1307,18 +1274,18 @@ class OfflineGameScene(GameScene):
         board, cb, cw, last = goban.from_moves(self.size, [m + [0] for m in self.moves], self.handicap)
         if len(self.moves) <= self.handicap:
             last = None                         # handicapstenen zijn geen 'laatste zet'
-        mine = self._turn() == self._mover() and not self.result
+        mine = self._turn() == self.human and not self.result
         self._snap = dict(
             board=board, caps=(cb, cw), last=last, nmoves=len(self.moves),
             phase="finished" if self.result else "play",
             outcome=self.result[1] if self.result else "",
             winner_id=self.result[0] if self.result else None,
-            my_color=self._mover(), my_turn=mine, turn_color=self._turn(),
+            my_color=self.human, my_turn=mine, turn_color=self._turn(),
             times=("", ""), msg=self._status_msg(mine))
 
     def _do(self, action):
         try:
-            me = goban.letter(self._mover())
+            me = goban.letter(self.human)
             if action[0] == "move":
                 if not self.eng.play(me, action[1], action[2]):
                     self._load()
@@ -1326,16 +1293,16 @@ class OfflineGameScene(GameScene):
                     self.busy = False
                     return
                 self.moves.append([action[1], action[2]])
-                self._reply()
+                self._bot_move()
             elif action[0] == "pass":
                 self.eng.play(me, -1, -1)
                 self.moves.append([-1, -1])
                 if self._passes():
                     self._finish()
                 else:
-                    self._reply()
+                    self._bot_move()
             elif action[0] == "resign":
-                self._finish(goban.other(self._mover()), "Resignation")
+                self._finish(goban.other(self.human), "Resignation")
             self._save()
             self._load()
         except OSError as e:          # engine gestorven: opnieuw starten, zetten herspelen
@@ -1353,129 +1320,6 @@ class OfflineGameScene(GameScene):
 
     def review_scene(self):
         return GameReviewScene(self) if self.can_review else self.back()     # GNU Go: geen review
-
-
-class LocalScene:
-    """Met z'n tweeën op dit apparaat: bordmaat en handicap, of de lopende pot hervatten. Wie zwart
-    speelt, spreek je aan tafel af; welke kleur jij was, kies je pas bij de review."""
-
-    def __init__(self, back=None):
-        self.back = back or NewGameScene
-        self.saved = load_save(LOCAL_SAVE)
-        self.ok = local_engine_bot() is not None
-        gtp.preload(new_size)
-        self.rows = (([("continue", None)] if self.saved else []) + [("start", None)]) if self.ok else []
-        self.sel = 0
-
-    def handle(self, ev):
-        if ev.type != pygame.KEYDOWN:
-            return self
-        if ev.key in B_KEYS:
-            return self.back()
-        if ev.key == pygame.K_DOWN:
-            self.sel = min(len(self.rows) - 1, self.sel + 1)
-        elif ev.key == pygame.K_UP:
-            self.sel = max(0, self.sel - 1)
-        elif setup_keys(ev):
-            pass
-        elif ev.key in A_KEYS and self.rows:
-            if self.rows[self.sel][0] == "continue":
-                return resume_local(self.saved)
-            return LocalGameScene(new_size, handicap=handicap_for(new_size))
-        return self
-
-    def draw(self, s):
-        s.fill(PAL["screen"])
-        draw_setup(s, "LOCAL")
-        if not self.ok:
-            retro.text_c(s, "no engine installed", W // 2, 100, PAL["text_dim"])
-        hc = handicap_for(new_size)
-        for i, (kind, _) in enumerate(self.rows):
-            y, sel = retro.row_y(i), i == self.sel
-            if kind == "continue":
-                sv = self.saved
-                h = f" H{sv['handicap']}" if sv.get("handicap") else ""
-                retro.row(s, y, "CONTINUE", f"{sv['size']}x{sv['size']}{h}", selected=sel)
-            else:                     # met handicap krijgt zwart de stenen en begint wit
-                retro.row(s, y, "START", f"black +{hc}" if hc else "black starts", selected=sel)
-        retro.foot(s, "{X} stones")
-        draw_engine_status(s, self.ok)
-
-
-class LocalGameScene(OfflineGameScene):
-    """Met z'n tweeën op één apparaat, om de beurt (de Flip doorgeven). KataGo doet geen zetten:
-    hij controleert ko en zelfmoord, telt aan het eind en beoordeelt de stellingen voor de review.
-    Na de pot kies je welke kleur jij was; die zetten telt de review. Stand in conf/local.json."""
-    SAVE_PATH, SRC, HAS_BOT = LOCAL_SAVE, "local", False
-    opp_name = "guest"
-
-    def __init__(self, size, moves=None, handicap=0):
-        super().__init__(local_engine_bot(), size, moves, handicap, human=1)   # 'jij' pas bij de review
-        self.speed = "local"
-        self.names = ("black", "white")
-        self._reviewed = False
-
-    def _result_title(self, won):
-        return ("BLACK" if self.winner_id == 1 else "WHITE") + " WON"
-
-    def _after_finish(self):
-        pass                          # de review wacht tot je kiest welke kleur jij was
-
-    def review_scene(self):
-        if not self.can_review:
-            return self.back()
-        return GameReviewScene(self) if self._reviewed else LocalSideScene(self)
-
-    def review_as(self, col):
-        """Review voor de kleur die jij was (de stellingen zijn tijdens de pot al beoordeeld)."""
-        self.human, self._reviewed = col, True
-        threading.Thread(target=self._make_review, daemon=True).start()
-        return GameReviewScene(self)
-
-    def _mover(self):
-        return self._turn()           # wie aan zet is, bedient de knoppen
-
-    def _reply(self):
-        if self.can_review:
-            self.eng.eval_async()     # stand voor de volgende zet alvast beoordelen (review)
-
-    def _status_msg(self, mine):
-        if self.result:
-            return "The end."
-        last = self.moves[-1] if len(self.moves) > self.handicap else None
-        if last and last[0] < 0:
-            return f"{'B' if goban.other(self._turn()) == 1 else 'W'} passed"
-        return f"{'Black' if self._turn() == 1 else 'White'} move"
-
-    def _leave(self):
-        return LocalScene()
-
-
-class LocalSideScene:
-    """Na een pot met z'n tweeën: welke kleur was jij? Die zetten telt de review."""
-
-    def __init__(self, game):
-        self.game, self.sel = game, 0
-
-    def handle(self, ev):
-        if ev.type != pygame.KEYDOWN:
-            return self
-        if ev.key in B_KEYS:
-            return self.game
-        if ev.key in (pygame.K_UP, pygame.K_DOWN):
-            self.sel = 1 - self.sel
-        elif ev.key in A_KEYS:
-            return self.game.review_as(self.sel + 1)
-        return self
-
-    def draw(self, s):
-        s.fill(PAL["screen"])
-        retro.title(s, "REVIEW")
-        retro.subtitle(s, "which side were you?")
-        for i, col in enumerate((1, 2)):
-            won = self.game.result and self.game.result[0] == col
-            retro.row(s, retro.row_y(i), "BLACK" if col == 1 else "WHITE", "won" if won else "lost",
-                      selected=i == self.sel)
 
 
 TINT_GOOD, TINT_BAD = (214, 232, 204), (240, 214, 206)     # vlak onder de scorelijn
