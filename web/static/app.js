@@ -599,7 +599,7 @@ const MENU = ["PASS", "RESIGN", "INFO", "QUIT"];
 class GameScene {
   constructor() {
     this.cursor = null; this.keyCursor = false; this.touch = null; this.optim = null;
-    this.menuSel = null; this.ask = null; this.info = false; this.lastN = -1; this.cv = null;
+    this.menuSel = null; this.ask = null; this.info = false; this.lastN = -1; this.heard = -1; this.cv = null;
   }
   every() {
     const g = S && S.game;
@@ -632,8 +632,7 @@ class GameScene {
     fitBoard(this.cv, narrow() ? Math.min(window.innerWidth - 12 * u, window.innerHeight * 0.62)
       : Math.min(window.innerHeight - 40 * u, window.innerWidth - 150 * u));
     if (this.optim && (!g.busy || g.board[this.optim.y][this.optim.x])) this.optim = null;
-    if (this.lastN >= 0 && g.moves > this.lastN && !this.optimSound) sound();
-    this.optimSound = false;
+    if (this.lastN >= 0 && g.moves > Math.max(this.lastN, this.heard)) sound();   // eigen zet klonk al bij het neerzetten
     this.lastN = g.moves;
     this.drawBoard();
     const playing = g.phase === "play";
@@ -719,7 +718,7 @@ class GameScene {
     if (!this.canPlay(p)) return;
     const g = S.game;
     this.optim = { x: p.x, y: p.y, c: g.human };
-    this.optimSound = true;
+    this.heard = g.moves + 1;
     sound();
     if (!this.keyCursor) this.cursor = null;
     this.draw();
