@@ -100,6 +100,7 @@ canvas, img.px { image-rendering: pixelated; image-rendering: crisp-edges; displ
 .plate { position: relative; height: calc(34 * var(--u)); padding: calc(7 * var(--u)) calc(6 * var(--u)) 0 calc(14 * var(--u)); }
 .plate .l1, .plate .l2 { display: flex; gap: calc(4 * var(--u)); align-items: center; white-space: nowrap; overflow: hidden; }
 .plate .l2 { margin-top: calc(5 * var(--u)); color: var(--text-dim); justify-content: space-between; }
+.plate .l1 .dim { font-size: calc(6 * var(--u)); }      /* kleinere rang: een naam van 8 letters past heel */
 .plate .l2 .t.on { color: var(--text); }
 .plate .mv { position: absolute; left: calc(4 * var(--u)); top: calc(7 * var(--u)); background: var(--accent); }
 .plate img { width: calc(9 * var(--u)); height: calc(9 * var(--u)); flex: none; }
@@ -113,7 +114,7 @@ canvas, img.px { image-rendering: pixelated; image-rendering: crisp-edges; displ
 .playbtn.go { background: var(--green); color: var(--box); }
 @media (max-width: 700px) {
   .game { flex-direction: column; align-items: center; }
-  .side { width: min(100%, calc(304 * var(--u))); display: grid; grid-template-columns: 1fr 1fr; }
+  .side { width: min(100%, calc(304 * var(--u))); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .side > :not(.plate) { grid-column: 1 / -1; }
 }
 

@@ -661,9 +661,12 @@ class GameScene {
     const playing = g.phase === "play";
     for (const c of [1, 2]) {
       const el = document.getElementById("p" + c), on = playing && g.turn === c;
-      el.innerHTML = `${on ? '<span class="tri mv"></span>' : ""}<div class="l1">${stoneImg(c)}<span>${clip(g.names[c - 1], 12)}</span>` +
+      el.innerHTML = `${on ? '<span class="tri mv"></span>' : ""}<div class="l1">${stoneImg(c)}<span class="nm">${clip(g.names[c - 1], 12)}</span>` +
         `<span class="dim">${esc((g.ranks || [])[c - 1] || "")}</span></div>` +
         `<div class="l2"><span>c:${g.caps[c - 1]}</span><span class="t${on ? " on" : ""}">${esc(g.times[c - 1] || "")}</span></div>`;
+      // past naam + rang niet op één regel: naam inkorten op hele letters, de rang blijft staan
+      const l1 = el.querySelector(".l1"), nm = l1.querySelector(".nm"), full = String(g.names[c - 1] ?? "").slice(0, 12);
+      for (let n = full.length; l1.scrollWidth > l1.clientWidth && n > 3;) nm.textContent = full.slice(0, --n) + ".";
     }
     document.getElementById("mid").innerHTML = this.midHtml(g);
     let m = `<div>${esc(g.msg)}</div>`;
