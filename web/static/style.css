@@ -165,3 +165,5 @@ canvas, img.px { image-rendering: pixelated; image-rendering: crisp-edges; displ
 .st .pane { gap: calc(5 * var(--u)); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: calc(4 * var(--u)); }
 .kv { display: flex; justify-content: space-between; gap: calc(6 * var(--u)); }
+
+.touch .row .yn { padding: calc(2 * var(--u)) calc(5 * var(--u)); margin-left: calc(3 * var(--u)); box-shadow: inset 0 0 0 var(--u) var(--accent); }

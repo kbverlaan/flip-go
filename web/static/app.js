@@ -438,7 +438,8 @@ class GamesScene {
         const val = d.my_turn && d.left ? fmtTime(d.left) : d.my_turn ? "*" : esc(d.speed);
         body += row(i, this.sel, `vs ${clip(d.opp, 13)}`, val, { size: sz, valCls: d.my_turn ? (d.left ? "" : "acc") : "" });
       } else if (this.stopping === d.id) body += row(i, this.sel, "stopping...", "", { labCls: "dim" });
-      else if (this.cancelq === d.id) body += row(i, this.sel, "stop seeking? A/B", "", { labCls: "acc" });
+      else if (this.cancelq === d.id) body += row(i, this.sel,
+        `stop seeking? <span class="yn" data-k="A">${kb("A", "yes")}</span> <span class="yn" data-k="B">${kb("B", "no")}</span>`, "", { labCls: "acc" });
       else body += row(i, this.sel, "seeking", esc(d.speed), { labCls: "dim", size: sz });
     });
     body += `</div><div class="btns">` +
@@ -454,8 +455,12 @@ class GamesScene {
   }
   foot() { return "{A} open  {B} title  {X} refresh"; }
   hover(i) { this.sel = i; draw(); }
-  pick(i) { this.sel = i; this.key("A"); }
-  button(f) { this.sel = this.rows().length; this.fsel = +f; this.key("A"); }
+  pick(i) {
+    const r = this.rows()[i];
+    if (this.cancelq && !(r && r.d && r.d.id === this.cancelq)) return this.key("B");   // andere regel = nee
+    this.sel = i; this.key("A");
+  }
+  button(f) { if (this.cancelq) return this.key("B"); this.sel = this.rows().length; this.fsel = +f; this.key("A"); }
   async key(k) {
     if (this.stopping) return;
     const rows = this.rows();
