@@ -44,6 +44,8 @@ def opp_rank(bot):
 
 
 class Game:
+    kind = "offline"
+
     def __init__(self, bot, size, moves=None, handicap=0, human=None):
         self.bot, self.size, self.handicap = bot, size, handicap
         self.moves = [list(m) for m in moves or []]
@@ -58,6 +60,8 @@ class Game:
         self.busy = True
         self.note = "Loading..."    # melding die de standaardtekst vervangt (Illegal, Bot failed)
         self.lock = threading.Lock()
+        self.key = None             # sleutel van de bewaarde review (off-<ts>)
+        analyse.worker.stop()       # oude OGS-potten analyseren kost de bot CPU (zoals op de Flip)
         threading.Thread(target=self._start, daemon=True).start()
 
     # ---------- engine ----------
@@ -215,6 +219,7 @@ class Game:
                      won=self.result[0] == self.human, human=self.human,
                      date=time.strftime("%Y-%m-%d"), src="off", ts=ts)
             analyse.store(f"off-{ts}", r, [list(m) for m in moves])
+            self.key = f"off-{ts}"
             self.review = r
         except Exception as ex:
             print("web: review:", ex, flush=True)
@@ -241,7 +246,12 @@ class Game:
             rv = {"state": "analysing", "p": self.analysing or 0.0} if self.result else None
         else:
             rv = {"state": "error", "error": self.review["error"]} if "error" in self.review else {"state": "done"}
+        you, opp = "you", self.bot[0]
         return {
+            "kind": "offline", "key": self.key, "names": [you, opp] if self.human == 1 else [opp, you],
+            "ranks": ["", gtp.level(self.bot) or ""] if self.human == 1 else [gtp.level(self.bot) or "", ""],
+            "times": ["", ""], "speed": "offline", "rules": goban.RULES,
+            "phase": "finished" if self.result else "play",
             "bot": self.bot[0], "level": gtp.level(self.bot), "size": self.size,
             "handicap": self.handicap, "komi": self.komi, "human": self.human,
             "board": board, "caps": [cb, cw], "last": list(last) if last else None,

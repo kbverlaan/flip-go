@@ -1,482 +1,340 @@
 "use strict";
-// FlipGo in de browser. De server (web/server.py) speelt en rekent; dit bestand tekent en
-// stuurt zetten. Muis: klik = zet. Touch: tik = voorbeeldsteen, nog een keer tikken of PLAY = zet,
-// slepen schuift de steen. Toetsen zoals FlipGo op de Mac: pijltjes, Enter, Backspace, R, P.
+// FlipGo in de browser: dezelfde schermen als op de Flip (main.py), in dezelfde stijl (retro.py).
+// De server (web/server.py) speelt, rekent en praat met OGS; dit bestand tekent en stuurt.
+// Toetsen zoals FlipGo op de Mac: pijltjes, Enter/X = A, Backspace/Z/Esc = B, R = X, Y = Y, S = START.
+// Muis en touch: klik/tik op regels, knoppen en de hints onderaan.
 
-const $ = (s) => document.querySelector(s);
 const COLS = "ABCDEFGHJKLMNOPQRST";
+const PAL = {
+  screen: [24, 32, 28], wood: [222, 178, 106], line: [110, 74, 30], black: [44, 44, 52], black_hi: [92, 92, 104],
+  white: [242, 242, 234], white_sh: [188, 188, 178], box: [248, 248, 240], box_dk: [96, 104, 112],
+  text: [48, 56, 64], text_dim: [136, 144, 152], accent: [204, 64, 48], green: [88, 152, 72],
+  olive: [120, 148, 56], orange: [224, 132, 40], yellow: [196, 164, 40],
+  tint_good: [214, 232, 204], tint_bad: [240, 214, 206],
+};
 const CLS_COL = { best: "green", good: "olive", inacc: "yellow", mistake: "orange", blunder: "accent" };
-const css = getComputedStyle(document.documentElement);
-const C = (name) => css.getPropertyValue("--" + name).trim();
+const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
+const css = (k) => `var(--${k.replace("_", "-")})`;
+const app = document.getElementById("app"), foot = document.getElementById("foot");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clip = (s, n) => esc(String(s ?? "").slice(0, n));
+const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--u")) || 2;
+const narrow = () => window.innerWidth <= 700;
 
-let S = null;               // laatste /api/state
-let view = "home";          // home | play | review | walk
-let sel = 0;                // geselecteerde regel in het menu
-let rows = [];
-let cursor = null;          // {x, y}: voorbeeldsteen / cursor in de pot
-let keyCursor = false;      // cursor via toetsen (blijft staan na een zet)
-let touch = null;           // {same, moved} tijdens een aanraking
-let ask = null;             // "pass" | "resign": wacht op bevestiging
-let optimistic = null;      // eigen zet die de server nog niet terugmeldde
-let lastCount = -1;         // aantal zetten bij de vorige stand (geluid bij nieuwe stenen)
-let R = null;               // review van de server
-let W = null;               // walk: {t, better, boards}
-let pollTimer = null;
-
-// ---------- voorkeuren (alleen gemak; mag ontbreken) ----------
-const prefs = { size: 9, handicap: 0 };
-try { Object.assign(prefs, JSON.parse(localStorage.getItem("go.prefs") || "{}")); } catch (e) { /* privévenster */ }
-function savePrefs() { try { localStorage.setItem("go.prefs", JSON.stringify(prefs)); } catch (e) { /* idem */ } }
+// ---------- voorkeuren (gemak; mag ontbreken) ----------
+const prefs = { size: 9, hc: {}, pct: true, src: "" };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem("flipgo") || "{}")); } catch (e) { /* privévenster */ }
+function savePrefs() { try { localStorage.setItem("flipgo", JSON.stringify(prefs)); } catch (e) { /* idem */ } }
 
 // ---------- server ----------
 async function api(path, body) {
   const opt = body === undefined ? {} :
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  const r = await fetch(path, opt);
-  let data = null;
-  try { data = await r.json(); } catch (e) { /* leeg antwoord */ }
-  return { ok: r.ok, data };
-}
-
-async function refresh() {
-  clearTimeout(pollTimer);
   try {
-    S = (await api("/api/state")).data;
-    $("#offline").hidden = true;
+    const r = await fetch(path, opt);
+    document.getElementById("offline").hidden = true;
+    let data = null;
+    try { data = await r.json(); } catch (e) { /* leeg antwoord */ }
+    return { ok: r.ok, status: r.status, data };
   } catch (e) {
-    $("#offline").hidden = false;
-    pollTimer = setTimeout(refresh, 3000);
-    return;
+    document.getElementById("offline").hidden = false;
+    return { ok: false, status: 0, data: null };
   }
-  sync();
-  render();
-  if (pending()) pollTimer = setTimeout(refresh, 400);
+}
+let S = null;                // laatste /api/state: {home, game, found}
+async function loadState() { const r = await api("/api/state"); if (r.ok) S = r.data; return S; }
+
+// ---------- scènes (zoals op de Flip: één scherm tegelijk) ----------
+let scene = null, timer = null, gen = 0;
+function go(sc) {
+  scene = sc;
+  window.scrollTo(0, 0);
+  if (sc.enter) sc.enter();
+  draw();
+  tick();
+}
+function draw() { if (scene) { scene.draw(); drawFoot(); } }
+// Laad wat de scène nodig heeft en teken; daarna opnieuw na scene.every() ms (0 = niet).
+// De stand opvragen telt op de server niet als activiteit: zo gaan de engines uit als je weg bent.
+async function tick() {
+  clearTimeout(timer);
+  const my = ++gen, sc = scene;
+  if (sc.load) await sc.load();
+  if (my !== gen || sc !== scene) return;
+  draw();
+  const ms = sc.every ? sc.every() : 0;
+  if (ms && !document.hidden) timer = setTimeout(tick, ms);
 }
 
-// Alleen pollen zolang er iets loopt: zo merkt de server dat het stil is en zet hij de engines uit.
-function pending() {
-  const g = S.game;
-  if (!g) return S.home.loading != null;
-  return g.busy || g.loading != null || (g.review && g.review.state === "analysing");
+// ---------- invoer ----------
+const KEYMAP = {
+  ArrowUp: "u", ArrowDown: "d", ArrowLeft: "l", ArrowRight: "r", Enter: "A", " ": "A", x: "A", X: "A",
+  Backspace: "B", Escape: "B", z: "B", Z: "B", r: "X", R: "X", y: "Y", Y: "Y", s: "START", S: "START",
+  Home: "home", End: "end",
+};
+document.addEventListener("keydown", (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const k = KEYMAP[ev.key];
+  if (!k || !scene) return;
+  ev.preventDefault();
+  press(k);
+});
+function press(k) {
+  if (k === "Y" && scene.menu && S && S.found) return takeFound();
+  if (scene.key) scene.key(k);
 }
-
-function sync() {
-  const g = S.game;
-  if (!g) {
-    if (view !== "home") { view = "home"; preload(); }
-    lastCount = -1;
-    return;
-  }
-  if (view === "home") view = "play";
-  if (lastCount >= 0 && g.moves > lastCount && g.last) sound();
-  lastCount = Math.max(lastCount, g.moves);
-  // eigen steen blijft staan tot de server hem meldt (of de zet afwees: dan is hij niet meer bezig)
-  if (optimistic && (g.moves >= optimistic.count || !g.busy)) optimistic = null;
+function onClick(ev) {
+  const t = ev.target.closest("[data-k],[data-i],[data-b]");
+  if (!t || !scene) return;
+  if (t.dataset.k) press(t.dataset.k);
+  else if (t.dataset.i !== undefined && scene.pick) scene.pick(+t.dataset.i);
+  else if (t.dataset.b !== undefined && scene.button) scene.button(t.dataset.b);
 }
-
-function preload() { api("/api/preload", { size: prefs.size }).then(refresh).catch(() => {}); }
+app.addEventListener("click", onClick);
+foot.addEventListener("click", onClick);
+app.addEventListener("pointerover", (ev) => {      // muis over een regel = de pijl erheen (zoals de cursor)
+  if (ev.pointerType !== "mouse") return;            // bij tikken niet: dan verdwijnt het doel van de klik
+  const t = ev.target.closest("[data-i]");
+  if (t && scene && scene.hover && scene.sel !== +t.dataset.i) scene.hover(+t.dataset.i);
+});
+let resizeT = null;
+window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(draw, 80); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && scene) tick(); });
 
 const stoneSound = new Audio("/stone.wav");
 function sound() { try { stoneSound.currentTime = 0; stoneSound.play().catch(() => {}); } catch (e) { /* geen geluid */ } }
 
-// ---------- schermen ----------
-function show(id) {
-  for (const s of ["home", "play", "review", "walk"]) $("#" + s).hidden = s !== id;
+// ---------- bouwstenen (retro.py) ----------
+const ar = (d) => `<span class="ar ${d}"></span>`;
+// '{A} review  {l}{r} size' (twee spaties ertussen) -> knopjes; elke toets is aanklikbaar (data-k)
+function hints(s) {
+  return s.split(/\s{2,}/).filter(Boolean).map((part) => {
+    const keys = [], label = part.replace(/\{(A|B|X|Y|START|l|r|u|d)\}/g, (m, k) => { keys.push(k); return ""; }).trim();
+    const ks = keys.map((k) => `<span class="k" data-k="${k}">${"lrud".includes(k) ? ar(k) : k}</span>`).join("");
+    return `<button class="hint" data-k="${keys[0]}">${ks}<span>${esc(label)}</span></button>`;
+  }).join("");
 }
-
-function render() {
-  show(view);
-  if (view === "home") renderHome();
-  else if (view === "play") renderPlay();
-  else if (view === "review") renderReview();
-  else if (view === "walk") renderWalk();
-}
-
-function el(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
-function bar(node, p) {
-  node.hidden = p == null;
-  if (p != null) node.firstElementChild.style.width = Math.round(p * 100) + "%";
-}
-
-// ---------- menu ----------
-function hcFor() {
-  const opts = S.home.handicaps[prefs.size] || [0];
-  return opts.includes(prefs.handicap) ? prefs.handicap : 0;
-}
-
-function renderHome() {
-  const h = S.home;
-  if (!h.sizes.includes(prefs.size)) prefs.size = h.sizes[0];
-  const n = prefs.size, hc = hcFor();
-  $("#size-label").textContent = `${n}x${n}`;
-  const komi = hc ? h.komi.handicap : h.komi.even;
-  $("#hcap").textContent = hc ? `${hc} stones · komi ${komi}` : `even · komi ${komi}`;
-  $("#hcap").classList.toggle("on", hc > 0);
-
-  rows = [];
-  if (h.saved) rows.push({ kind: "continue", name: "CONTINUE",
-    r: `${h.saved.size}x${h.saved.size}` + (h.saved.handicap ? ` H${h.saved.handicap}` : "") + ` · ${h.saved.bot}` });
-  for (const b of h.bots) rows.push({ kind: "bot", name: b.name, r: b.level === "GNU" ? "" : b.level });
-  sel = Math.max(0, Math.min(sel, rows.length - 1));
-
-  const ul = $("#rows");
-  ul.replaceChildren();
-  if (!rows.length) ul.append(el("li", "empty", "no engine installed"));
-  rows.forEach((row, i) => {
-    const li = el("li", i === sel ? "sel" : "");
-    li.append(el("span", "", row.name), el("span", "r", row.r));
-    li.onclick = () => { sel = i; start(); };
-    ul.append(li);
-  });
-
-  const st = $("#home-status");
-  st.replaceChildren();
-  if (h.loading != null) {
-    const b = el("div", "bar"); b.append(el("i"));
-    st.append(el("span", "", "loading bot"), b);
-    bar(b, h.loading);
-  } else {
-    st.append(el("span", "", `v ${h.version}`));     // zoals FlipGo op het titelscherm
+function drawFoot() {
+  if (scene.menu && S && S.found) {
+    const f = S.found;
+    foot.className = "notice";
+    foot.innerHTML = `<div class="hints">${hints(`{Y} play ${f.opp} (${f.speed})`)}</div>`;
+    return;
   }
+  foot.className = "";
+  const st = scene.status ? scene.status() : "";
+  foot.innerHTML = `<div class="hints">${scene.foot ? hints(scene.foot()) : ""}</div><div class="status">${st || ""}</div>`;
 }
-
-function setSize(d) {
-  const sizes = S.home.sizes;
-  prefs.size = sizes[(sizes.indexOf(prefs.size) + d + sizes.length) % sizes.length];
-  savePrefs(); preload(); renderHome();
+async function takeFound() {
+  const r = await api("/api/found", {});
+  if (r.ok) go(new GameScene());
+  else { await loadState(); draw(); }
 }
-
-function cycleHandicap() {
-  const opts = S.home.handicaps[prefs.size] || [0];
-  prefs.handicap = opts[(opts.indexOf(hcFor()) + 1) % opts.length];
-  savePrefs(); renderHome();
+const bar = (p) => `<span class="bar"><i style="width:${Math.round(Math.max(0, Math.min(1, p || 0)) * 100)}%"></i></span>`;
+function row(i, sel, lab, val = "", o = {}) {
+  return `<div class="row box${i === sel ? " sel" : ""}" data-i="${i}"><span class="lab ${o.labCls || ""}">${lab}</span>` +
+    (o.size !== undefined ? `<span class="sz">${o.size}</span>` : "") +
+    (val !== "" ? `<span class="val ${o.valCls || ""}">${val}</span>` : "") + `</div>`;
 }
-
-async function start() {
-  const row = rows[sel];
-  if (!row) return;
-  const res = row.kind === "continue" ? await api("/api/continue", {}) :
-    await api("/api/new", { bot: row.name, size: prefs.size, handicap: hcFor() });
-  if (res.ok) { view = "play"; cursor = null; keyCursor = false; ask = null; lastCount = -1; }
-  refresh();
+function page(title, sub, body, o = {}) {
+  app.className = o.data ? "data" : "";
+  app.innerHTML = `<div class="title${o.big ? " big" : ""}">${title}</div>` +
+    (sub ? `<div class="sub ${o.subCls || ""}">${sub}</div>` : "") + body;
 }
+const sizeSel = (n, rest) => `<span class="k" data-k="l">${ar("l")}</span> ${n}x${n} <span class="k" data-k="r">${ar("r")}</span> ${rest}`;
+function scrollSel() { const el = app.querySelector(".sel"); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" }); }
 
-$("#size-prev").onclick = () => setSize(-1);
-$("#size-next").onclick = () => setSize(1);
-$("#hcap").onclick = cycleHandicap;
-
-// ---------- bord ----------
-function geom(cv, n) {
-  const w = cv.clientWidth;
-  const cell = w / (n + 1);                // rand = één vak: ruimte voor de coördinaten
-  return { w, m: cell, cell, r: cell * 0.47 };
-}
-
-function ctxFor(cv) {
+// ---------- pixel-graphics ----------
+// Het bord heeft zijn eigen, fijnere pixelraster (~400 pixels breed, zoals een groter scherm dan de
+// Flip): elke pixel is een geheel aantal schermpixels, dus scherp, maar met ruimte voor detail.
+function mkCanvas(w, h, cls = "") { const c = document.createElement("canvas"); c.width = w; c.height = h; c.className = cls; return c; }
+let ARTK = 3;                                     // schermpixels per bordpixel (laatst gebruikt)
+function sizeCanvas(cv, cssW, cssH, k) {
   const dpr = window.devicePixelRatio || 1;
-  const px = Math.round(cv.clientWidth * dpr);
-  if (cv.width !== px) { cv.width = px; cv.height = px; }
-  const ctx = cv.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return ctx;
+  k = k || ARTK;
+  const w = Math.max(16, Math.floor(cssW * dpr / k)), h = Math.max(8, Math.floor((cssH ?? cssW) * dpr / k));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  cv.style.width = (w * k / dpr) + "px";
+  cv.style.height = (h * k / dpr) + "px";
+}
+function fitBoard(cv, cssMax) {
+  const dpr = window.devicePixelRatio || 1;
+  ARTK = Math.max(1, Math.round(cssMax * dpr / 400));
+  sizeCanvas(cv, cssMax, cssMax, ARTK);
+}
+function px(ctx, col, x, y, w = 1, h = 1) { ctx.fillStyle = rgb(col); ctx.fillRect(x, y, w, h); }
+function line(ctx, col, x0, y0, x1, y1, t = 1) {      // Bresenham: lijnen van hele pixels
+  ctx.fillStyle = rgb(col);
+  let dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
+  for (;;) {
+    ctx.fillRect(x0, y0, t, t);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * e;
+    if (e2 >= dy) { e += dy; x0 += sx; }
+    if (e2 <= dx) { e += dx; y0 += sy; }
+  }
+}
+function disk(ctx, col, X, Y, R) {
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (dx * dx + dy * dy <= R * R + R) px(ctx, col, X + dx, Y + dy);
+}
+// Stenen: belicht van linksboven, in een paar tinten met Bayer-dithering ertussen (pixel-art),
+// zwart met een glimlicht, wit met schaduw rechtsonder. Klein (plaatjes) zonder dithering.
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const TONES = {
+  1: [[16, 16, 20], [30, 30, 36], [42, 42, 50], [58, 58, 68], [84, 84, 96], [138, 138, 150]],
+  2: [[120, 120, 114], [188, 188, 178], [214, 214, 206], [234, 234, 226], [246, 246, 240], [255, 255, 252]],
+};
+const SPR = {};
+function sprite(r, col) {
+  const key = r + ":" + col;
+  if (SPR[key]) return SPR[key];
+  const n = 2 * r + 1, cv = mkCanvas(n, n), ctx = cv.getContext("2d"), T = TONES[col], dither = r >= 7;
+  const inside = (x, y) => x * x + y * y <= r * r + r;
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+    if (!inside(x, y)) continue;
+    const rim = ![[1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, b]) => inside(x + a, y + b));
+    let c;
+    if (rim) c = col === 1 ? T[0] : (x + y > 0 ? T[0] : T[1]);
+    else {
+      const nx = x / r, ny = y / r, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+      const v = -0.55 * nx - 0.55 * ny + 0.65 * nz;                 // licht van linksboven
+      const f = col === 1 ? Math.max(0, Math.min(1, (v - 0.2) / 0.8)) * 3 + 1 : Math.max(0, Math.min(1, (v + 0.3) / 1.1)) * 4 + 1;
+      const th = dither ? (BAYER[((y + r) % 4) * 4 + ((x + r) % 4)] + 0.5) / 16 - 0.5 : 0;
+      c = T[Math.max(1, Math.min(col === 1 ? 4 : 5, Math.floor(f + th + (dither ? 0 : 0.5))))];
+      if (col === 1) {                                                // glimlicht
+        const hx = x + 0.42 * r, hy = y + 0.42 * r;
+        if (hx * hx + hy * hy <= Math.max(1, (0.16 * r) ** 2)) c = T[5];
+      }
+    }
+    px(ctx, c, x + r, y + r);
+  }
+  return (SPR[key] = cv);
+}
+const SHADOW = {};
+function shadow(r) {                                 // slagschaduw op het hout
+  if (SHADOW[r]) return SHADOW[r];
+  const n = 2 * r + 1, cv = mkCanvas(n, n), ctx = cv.getContext("2d");
+  disk(ctx, [176, 134, 72], r, r, r);
+  return (SHADOW[r] = cv);
+}
+const STONE_URL = {};
+const stoneImg = (col) => `<img class="px" src="${STONE_URL[col] || (STONE_URL[col] = sprite(5, col).toDataURL())}" alt="">`;
+
+const TINY = {
+  0: "111 101 101 101 111", 1: "1 1 1 1 1", 2: "111 001 111 100 111", 3: "111 001 011 001 111",
+  4: "101 101 111 001 001", 5: "111 100 111 001 111", 6: "111 100 111 101 111", 7: "111 001 010 010 010",
+  8: "111 101 111 101 111", 9: "111 101 111 001 111", A: "010 101 111 101 101", B: "110 101 110 101 110",
+  C: "011 100 100 100 011", D: "110 101 101 101 110", E: "111 100 110 100 111", F: "111 100 110 100 100",
+  G: "011 100 101 101 011", H: "101 101 111 101 101", J: "001 001 001 101 010", K: "101 101 110 101 101",
+  L: "100 100 100 100 111", M: "101 111 111 101 101", N: "101 111 111 111 101", O: "010 101 101 101 010",
+  P: "110 101 110 100 100", Q: "010 101 101 111 011", R: "110 101 110 101 101", S: "011 100 010 001 110",
+  T: "111 010 010 010 010",
+};
+const tinyW = (s) => [...s].reduce((w, ch) => w + TINY[ch].split(" ")[0].length + 1, 0) - 1;
+function tiny(ctx, s, x, y, col, sc = 1) {          // 3x5-font (retro.TINY), sc = pixelgrootte
+  for (const ch of String(s)) {
+    const rows = TINY[ch].split(" ");
+    rows.forEach((r, j) => [...r].forEach((b, k) => { if (b === "1") px(ctx, col, x + k * sc, y + j * sc, sc, sc); }));
+    x += (rows[0].length + 1) * sc;
+  }
 }
 
-function starLine(n) { return n < 13 ? 2 : 3; }
-
-function drawStone(ctx, x, y, r, c) {
-  ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,.28)"; ctx.shadowBlur = r * 0.15; ctx.shadowOffsetY = r * 0.08;
-  const g = ctx.createRadialGradient(x - r * .35, y - r * .35, r * .1, x, y, r);
-  if (c === 1) { g.addColorStop(0, C("black-hi")); g.addColorStop(1, C("black")); }
-  else { g.addColorStop(0, "#ffffff"); g.addColorStop(1, C("white")); }
-  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
-  ctx.restore();
-  if (c === 2) { ctx.beginPath(); ctx.arc(x, y, r - .5, 0, Math.PI * 2); ctx.strokeStyle = C("white-sh"); ctx.lineWidth = 1; ctx.stroke(); }
+// bord: L x L pixels; maten volgen uit L (zoals main.board_geom uit 212)
+function geomN(n, L) {
+  const c = Math.floor((L - 24) / (n - 1 + 0.92)), span = c * (n - 1);
+  return { c, span, o: Math.floor((L - span) / 2), r: Math.max(3, Math.floor(c * 0.46)), s: c >= 30 ? 2 : 1 };
 }
-
-function ring(ctx, x, y, r, color, lw) {
-  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.stroke();
+const BG = {};
+function boardBG(n, L) {
+  const key = n + ":" + L;
+  if (BG[key]) return BG[key];
+  const cv = mkCanvas(L, L), ctx = cv.getContext("2d"), { c, span, o, r, s } = geomN(n, L);
+  px(ctx, PAL.wood, 0, 0, L, L);
+  let seed = 1234567;                                // houtnerf: vast patroon, elke keer hetzelfde
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let y = 0; y < L; y++) {
+    const a = rnd();
+    if (a > 0.4) continue;
+    let x = Math.floor(rnd() * 30) - 15;
+    while (x < L) {
+      const len = 10 + Math.floor(rnd() * 50);
+      px(ctx, a < 0.1 ? [204, 158, 88] : [213, 168, 97], x, y, len, 1);
+      x += len + 6 + Math.floor(rnd() * 40);
+    }
+  }
+  px(ctx, [238, 202, 136], 1, 1, L - 2, 1); px(ctx, [238, 202, 136], 1, 1, 1, L - 2);       // rand: licht boven/links
+  px(ctx, [176, 132, 70], 1, L - 2, L - 2, 1); px(ctx, [176, 132, 70], L - 2, 1, 1, L - 2); // donker onder/rechts
+  px(ctx, PAL.line, 0, 0, L, 1); px(ctx, PAL.line, 0, L - 1, L, 1); px(ctx, PAL.line, 0, 0, 1, L); px(ctx, PAL.line, L - 1, 0, 1, L);
+  for (let i = 0; i < n; i++) { px(ctx, PAL.line, o, o + i * c, span + 1, 1); px(ctx, PAL.line, o + i * c, o, 1, span + 1); }
+  const e = n < 13 ? 2 : 3;
+  const hoshi = [[e, e], [e, n - 1 - e], [n - 1 - e, e], [n - 1 - e, n - 1 - e], [n >> 1, n >> 1]];
+  if (n === 19) hoshi.push([3, 9], [15, 9], [9, 3], [9, 15]);
+  if ([9, 13, 19].includes(n)) for (const [hx, hy] of hoshi) disk(ctx, PAL.line, o + hx * c, o + hy * c, Math.max(1, Math.round(c / 14)));
+  const dim = [150, 108, 54];
+  for (let i = 0; i < n; i++) {
+    const num = String(n - i), ch = COLS[i];
+    tiny(ctx, num, Math.floor((o - r - tinyW(num) * s) / 2), o + i * c - Math.floor(5 * s / 2), dim, s);
+    tiny(ctx, ch, o + i * c - Math.floor(tinyW(ch) * s / 2), o + span + r + Math.floor((o - r - 5 * s) / 2), dim, s);
+  }
+  return (BG[key] = cv);
 }
-
-// o: {last:[x,y], cursor:{x,y,c}, marks:[{kind:'played'|'ring'|'num', p:[x,y], c, color, num}]}
+function ring(ctx, X, Y, R, col, t) {
+  for (let dy = -R - t; dy <= R + t; dy++) for (let dx = -R - t; dx <= R + t; dx++) {
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d <= R + 0.5 && d > R + 0.5 - t) px(ctx, col, X + dx, Y + dy);
+  }
+}
+// o: {last:[x,y], marks:[{kind:'played'|'ring'|'num', p:[x,y], c, color, num}], cursor:{x,y,c,alpha,corners}}
 function drawBoard(cv, n, board, o = {}) {
-  const ctx = ctxFor(cv), { w, m, cell, r } = geom(cv, n);
-  const P = (i) => m + i * cell;
-  ctx.fillStyle = C("wood"); ctx.fillRect(0, 0, w, w);
-  ctx.strokeStyle = C("line"); ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let i = 0; i < n; i++) {
-    ctx.moveTo(P(0), P(i)); ctx.lineTo(P(n - 1), P(i));
-    ctx.moveTo(P(i), P(0)); ctx.lineTo(P(i), P(n - 1));
-  }
-  ctx.stroke();
-  const e = starLine(n), hoshi = [[e, e], [e, n - 1 - e], [n - 1 - e, e], [n - 1 - e, n - 1 - e], [n >> 1, n >> 1]];
-  ctx.fillStyle = C("line");
-  for (const [x, y] of hoshi) { ctx.beginPath(); ctx.arc(P(x), P(y), Math.max(2, cell * .08), 0, Math.PI * 2); ctx.fill(); }
-  // coördinaten: cijfers links, letters onder (zoals FlipGo)
-  ctx.font = `${Math.max(9, cell * .3)}px system-ui, sans-serif`;
-  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.globalAlpha = .7;
-  for (let i = 0; i < n; i++) {
-    ctx.fillText(String(n - i), m * .42, P(i));
-    ctx.fillText(COLS[i], P(i), w - m * .42);
-  }
+  const L = cv.width, ctx = cv.getContext("2d"), { c, o: off, r } = geomN(n, L), P = (i) => off + i * c;
+  const sd = Math.max(1, Math.round(r / 7)), q = Math.max(3, Math.floor(r * 0.45)) | 1;
+  ctx.imageSmoothingEnabled = false;
   ctx.globalAlpha = 1;
-
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (board[y][x]) drawStone(ctx, P(x), P(y), r, board[y][x]);
-
-  if (o.last) {
-    const [x, y] = o.last, c = board[y][x];
-    if (c) ring(ctx, P(x), P(y), r * .38, c === 1 ? C("white") : C("black"), Math.max(1.5, r * .1));
+  ctx.drawImage(boardBG(n, L), 0, 0);
+  const stones = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (board[y][x]) stones.push([x, y, board[y][x]]);
+  for (const m of o.marks || []) if (m.p && (m.kind === "played" || m.kind === "num")) stones.push([m.p[0], m.p[1], m.c]);
+  for (const [x, y] of stones) ctx.drawImage(shadow(r), P(x) - r + sd, P(y) - r + sd);
+  for (const [x, y, s] of stones) ctx.drawImage(sprite(r, s), P(x) - r, P(y) - r);
+  const sq = (X, Y, col) => px(ctx, col, X - (q >> 1), Y - (q >> 1), q, q);
+  if (o.last && board[o.last[1]] && board[o.last[1]][o.last[0]]) {
+    const [x, y] = o.last;
+    sq(P(x), P(y), board[y][x] === 1 ? [214, 214, 206] : [70, 70, 80]);
   }
-  for (const mk of o.marks || []) {
-    if (!mk.p) continue;
-    const [x, y] = mk.p;
-    if (mk.kind === "played") {
-      drawStone(ctx, P(x), P(y), r, mk.c);
-      ring(ctx, P(x), P(y), r + 1.5, C(mk.color), Math.max(2.5, r * .16));
-    } else if (mk.kind === "ring") {
-      ring(ctx, P(x), P(y), r * .9, C("green"), Math.max(2.5, r * .16));
-    } else if (mk.kind === "num") {
-      drawStone(ctx, P(x), P(y), r, mk.c);
-      ctx.fillStyle = mk.c === 1 ? C("white") : C("black");
-      ctx.font = `600 ${r}px system-ui, sans-serif`;
-      ctx.fillText(String(mk.num), P(x), P(y) + 1);
+  for (const m of o.marks || []) {
+    if (!m.p) continue;
+    const X = P(m.p[0]), Y = P(m.p[1]);
+    if (m.kind === "played") sq(X, Y, PAL[m.color]);
+    else if (m.kind === "ring") ring(ctx, X, Y, r + 1, PAL.green, Math.max(2, Math.round(c / 14)));
+    else if (m.kind === "num") {
+      const sc = Math.max(1, Math.floor(r / 6)), t = String(m.num);
+      tiny(ctx, t, X - Math.floor(tinyW(t) * sc / 2), Y - Math.floor(5 * sc / 2), m.c === 1 ? PAL.box : PAL.text, sc);
     }
   }
-  if (o.cursor) {
-    const { x, y, c } = o.cursor;
-    if (!board[y][x]) drawStone(ctx, P(x), P(y), r, c);     // voorbeeld = een volle steen
-    const s = cell * .5, k = cell * .2, cx = P(x), cy = P(y);
-    ctx.strokeStyle = C("accent"); ctx.lineWidth = Math.max(2, cell * .07); ctx.beginPath();
-    for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      ctx.moveTo(cx + dx * s, cy + dy * (s - k)); ctx.lineTo(cx + dx * s, cy + dy * s); ctx.lineTo(cx + dx * (s - k), cy + dy * s);
+  const k = o.cursor;
+  if (k) {
+    const X = P(k.x), Y = P(k.y);
+    if (k.c && !board[k.y][k.x]) { ctx.globalAlpha = k.alpha ?? 1; ctx.drawImage(sprite(r, k.c), X - r, Y - r); ctx.globalAlpha = 1; }
+    if (k.corners) {                             // main.py: hoekjes in accent
+      const d = Math.floor(c / 2) - 1, kk = Math.round(c * 0.18), t = Math.max(1, Math.round(c / 24));
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        const x0 = X + sx * d - (sx > 0 ? t - 1 : 0), y0 = Y + sy * d - (sy > 0 ? t - 1 : 0);
+        px(ctx, PAL.accent, sx > 0 ? x0 - kk + t : x0, y0, kk, t);
+        px(ctx, PAL.accent, x0, sy > 0 ? y0 - kk + t : y0, t, kk);
+      }
     }
-    ctx.stroke();
   }
 }
-
 function pointAt(cv, n, ev, clamp) {
-  const rc = cv.getBoundingClientRect(), { m, cell } = geom(cv, n);
-  let x = Math.round((ev.clientX - rc.left - m) / cell), y = Math.round((ev.clientY - rc.top - m) / cell);
+  const rc = cv.getBoundingClientRect(), L = cv.width, { c, o } = geomN(n, L);
+  const lx = (ev.clientX - rc.left) * L / rc.width, ly = (ev.clientY - rc.top) * L / rc.height;
+  let x = Math.round((lx - o) / c), y = Math.round((ly - o) / c);
   if (clamp) { x = Math.max(0, Math.min(n - 1, x)); y = Math.max(0, Math.min(n - 1, y)); }
   return x >= 0 && y >= 0 && x < n && y < n ? { x, y } : null;
 }
+const coord = (p, n) => (p && p[0] >= 0 ? `${COLS[p[0]]}${n - p[1]}` : "pass");
 
-// ---------- pot ----------
-function renderPlay() {
-  const g = S.game, n = g.size;
-  for (const c of [1, 2]) {
-    const p = $("#plate-" + c);
-    p.querySelector(".name").textContent = c === g.human ? "you" : (g.level === "GNU" ? g.bot : `${g.bot} ${g.level}`);
-    const cp = p.querySelector(".caps");
-    cp.replaceChildren(document.createTextNode(String(g.caps[c - 1])), el("span", "caps-lbl", " captured"));
-    p.classList.toggle("active", !g.result && g.turn === c);
-  }
-  const msg = $("#msg"), sub = $("#sub");
-  if (g.result) {
-    msg.textContent = g.result.winner === g.human ? "YOU WON" : "YOU LOST";
-    msg.className = "msg big";
-    sub.textContent = g.result.how === "Resignation" ? "by resignation" : `by ${g.result.how}`;
-  } else {
-    msg.textContent = g.msg; msg.className = "msg"; sub.textContent = "";
-  }
-  bar($("#bar"), g.result ? null : g.loading);
-  $("#meta").textContent = `${n}x${n}` + (g.handicap ? ` · H${g.handicap}` : "") + ` · komi ${g.komi} · move ${Math.max(0, g.moves)}`;
-  renderActions(g);
-  drawPlay();
-}
-
-function drawPlay() {
-  const g = S.game, board = g.board.map((r) => r.slice());
-  if (optimistic) board[optimistic.y][optimistic.x] = g.human;
-  const show = cursor && g.my_turn && !optimistic;
-  drawBoard($("#board"), g.size, board, {
-    last: optimistic ? [optimistic.x, optimistic.y] : g.last,
-    cursor: show ? { ...cursor, c: g.human } : null,
-  });
-}
-
-function button(label, fn, cls = "", disabled = false) {
-  const b = el("button", "btn " + cls, label);
-  b.disabled = disabled;
-  b.onclick = fn;
-  return b;
-}
-
-function renderActions(g) {
-  const a = $("#actions");
-  a.replaceChildren();
-  if (g.result) {
-    const rv = g.review || {};
-    if (rv.state === "analysing") {
-      const b = button("ANALYSING", null, "full primary", true);
-      a.append(b);
-    } else if (rv.state === "done") {
-      a.append(button("REVIEW", openReview, "full primary"));
-    } else if (rv.state === "error") {
-      a.append(el("div", "ask", rv.error));
-    }
-    a.append(button("NEW GAME", leave, "full"));
-    if (rv.state === "analysing") { const b = el("div", "bar full"); b.append(el("i")); b.style.flexBasis = "100%"; a.append(b); bar(b, rv.p); }
-    return;
-  }
-  if (ask) {
-    a.append(el("div", "ask", ask === "pass" ? "Pass?" : "Resign?"),
-      button("YES", () => act(ask), "primary"), button("NO", () => { ask = null; renderPlay(); }));
-    return;
-  }
-  const mine = g.my_turn;
-  if (cursor && mine && !keyCursor && !S.game.board[cursor.y][cursor.x] && matchMedia("(pointer: coarse)").matches) {
-    a.append(button(`PLAY ${COLS[cursor.x]}${g.size - cursor.y}`, () => play(cursor), "full primary"));
-  }
-  a.append(button("PASS", () => { ask = "pass"; renderPlay(); }, "", !mine),
-    button("RESIGN", () => { ask = "resign"; renderPlay(); }, "", !mine),
-    button("BACK", leave));
-}
-
-async function play(p) {
-  const g = S.game;
-  if (!g || !g.my_turn || !p || g.board[p.y][p.x] || optimistic) return;
-  const res = await api("/api/move", { x: p.x, y: p.y });
-  if (res.ok) {
-    optimistic = { x: p.x, y: p.y, count: g.moves + 1 };
-    lastCount = g.moves + 1;              // eigen steen klinkt nu, niet nog eens bij de volgende stand
-    sound();
-    if (!keyCursor) cursor = null;
-    g.my_turn = false;
-    renderPlay();
-  }
-  refresh();
-}
-
-async function act(kind) {
-  ask = null;
-  await api("/api/" + kind, {});
-  refresh();
-}
-
-async function leave() {
-  await api("/api/leave", {});
-  view = "home"; R = null; W = null; cursor = null; ask = null;
-  preload();
-}
-
-const board = $("#board");
-board.addEventListener("pointerdown", (ev) => {
-  if (view !== "play" || !S.game || ev.pointerType === "mouse") return;
-  const p = pointAt(board, S.game.size, ev, true);
-  if (!p) return;
-  board.setPointerCapture(ev.pointerId);
-  keyCursor = false;
-  touch = { same: !!cursor && cursor.x === p.x && cursor.y === p.y, moved: false };
-  cursor = p;
-  renderPlay();
-});
-board.addEventListener("pointermove", (ev) => {
-  if (view !== "play" || !S.game) return;
-  if (ev.pointerType === "mouse") {
-    const p = pointAt(board, S.game.size, ev, false);
-    if (keyCursor && !p) return;
-    keyCursor = false;
-    if ((p && cursor && p.x === cursor.x && p.y === cursor.y) || (!p && !cursor)) return;
-    cursor = p; drawPlay();
-  } else if (touch) {
-    const p = pointAt(board, S.game.size, ev, true);
-    if (p && (p.x !== cursor.x || p.y !== cursor.y)) { cursor = p; touch.moved = true; renderPlay(); }
-  }
-});
-board.addEventListener("pointerleave", (ev) => {
-  if (ev.pointerType === "mouse" && !keyCursor && cursor) { cursor = null; if (S.game) drawPlay(); }
-});
-board.addEventListener("pointerup", (ev) => {
-  if (view !== "play" || !S.game) return;
-  if (ev.pointerType === "mouse") {
-    if (ev.button === 0) play(pointAt(board, S.game.size, ev, false));
-  } else if (touch) {
-    const t = touch; touch = null;
-    if (t.same && !t.moved) play(cursor);
-  }
-});
-board.addEventListener("pointercancel", () => { touch = null; });
-
-// ---------- review ----------
-async function openReview() {
-  const res = await api("/api/review");
-  if (!res.ok) return;
-  R = res.data; view = "review"; render();
-}
-
-function renderReview() {
-  const r = R, me = r.human;
-  const opp = r.opp_rank ? `${r.bot} ${r.opp_rank}` : r.bot;
-  $("#rv-sub").textContent = `vs ${opp} · ${r.size}x${r.size} · ${r.won ? "won" : "lost"}`;
-  drawGraph($("#graph"), r);
-
-  const mv = $("#rv-moves");
-  mv.replaceChildren(el("div", "lbl", "MOVES (you)"));
-  for (const [k, lab, sym] of r.classes) {
-    const row = el("div", "kv");
-    const l = el("span", "cls-line", (lab + " " + sym).trim());
-    l.style.color = C(CLS_COL[k]);
-    row.append(l, el("span", "v", String(r.me[k] || 0)));
-    mv.append(row);
-  }
-
-  const st = $("#rv-stats");
-  st.replaceChildren(el("div", "lbl", "YOUR GAME"));
-  const kv = (k, v, cls = "v") => { const d = el("div", "kv"); d.append(el("span", "", k), el("span", cls, v)); return d; };
-  st.append(kv("Loss per move", r.loss_per_move.toFixed(1)), kv("Accuracy", `${Math.round(r.accuracy)}%`));
-  const types = {};
-  for (const k of ["blunder", "mistake"]) for (const [c, v] of Object.entries(r.types[k] || {})) types[c] = (types[c] || 0) + v;
-  const top = Object.entries(types).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const tl = el("div", "lbl", "MISTAKE TYPES"); tl.style.marginTop = "10px"; st.append(tl);
-  if (!top.length) st.append(el("div", "kv d", "no mistakes"));
-  for (const [c, v] of top) st.append(kv((r.cats[c] || [c])[0], `x${v}`, "d"));
-}
-
-function drawGraph(cv, r) {
-  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
-  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
-  const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const sg = r.human === 1 ? 1 : -1, L = r.leads.map((v) => sg * v);   // leads = zwart-perspectief
-  if (L.length < 2) return;
-  const x0 = 34, x1 = w - 4, ym = h / 2, hh = h / 2 - 8;
-  const mx = Math.max(...L.map(Math.abs));
-  const cap = [10, 20, 30, 50, 80, 160].find((k) => mx <= k) || 160;
-  const X = (i) => x0 + i * (x1 - x0) / (L.length - 1);
-  const Y = (v) => ym - Math.max(-cap, Math.min(cap, v)) / cap * hh;
-  ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = C("dim"); ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  for (const v of [cap, 0, -cap]) ctx.fillText(v ? (v > 0 ? "+" : "") + v : "0", x0 - 6, Y(v));
-  const stepw = (x1 - x0) / (L.length - 1);
-  L.forEach((v, i) => {
-    ctx.fillStyle = v >= 0 ? C("tint-good") : C("tint-bad");
-    const y = Y(v);
-    ctx.fillRect(X(i) - stepw / 2, Math.min(y, ym), stepw + .5, Math.abs(y - ym));
-  });
-  ctx.strokeStyle = C("box-dk"); ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(x0, ym); ctx.lineTo(x1, ym); ctx.stroke();
-  ctx.strokeStyle = C("text"); ctx.lineWidth = 1.5; ctx.beginPath();
-  L.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))));
-  ctx.stroke();
-  for (const row of r.rows) {
-    const i = row.t - (r.handicap || 0);
-    if (row.col === r.human && r.errors.includes(row.cls) && i >= 0 && i < L.length) {
-      ctx.fillStyle = C(CLS_COL[row.cls]); ctx.fillRect(X(i) - 3, Y(L[i]) - 3, 6, 6);
-    }
-  }
-}
-
-$("#rv-walk").onclick = () => openWalk();
-$("#rv-back").onclick = () => { view = "play"; render(); };
-
-// ---------- walk ----------
+// ---------- Go-regels voor de review (zoals goban.apply_move) ----------
 const colorAt = (t, h) => (h ? (t < h ? 1 : ((t - h) % 2 === 0 ? 2 : 1)) : (t % 2 === 0 ? 1 : 2));
 function nbrs(x, y, n) { return [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]].filter(([a, b]) => a >= 0 && b >= 0 && a < n && b < n); }
 function group(b, x, y) {
@@ -492,7 +350,7 @@ function group(b, x, y) {
   }
   return { seen, libs };
 }
-function applyMove(b, x, y, c) {          // zoals goban.apply_move
+function applyMove(b, x, y, c) {
   if (x < 0) return;
   const n = b.length, clear = (g) => { for (const k of g.seen) b[Math.floor(k / n)][k % n] = 0; };
   b[y][x] = c;
@@ -500,30 +358,608 @@ function applyMove(b, x, y, c) {          // zoals goban.apply_move
   const g = group(b, x, y);
   if (!g.libs) clear(g);
 }
-
-function openWalk(start) {
-  const n = R.size, H = R.handicap || 0, b = Array.from({ length: n }, () => Array(n).fill(0)), boards = [];
-  R.game_moves.forEach(([x, y], t) => { boards.push(b.map((r) => r.slice())); applyMove(b, x, y, colorAt(t, H)); });
-  const rowsByT = {};
-  for (const row of R.rows) rowsByT[row.t] = row;
-  W = { t: start ?? H, better: false, boards, rows: rowsByT, H, T: R.moves };
-  view = "walk"; render();
+function fmtTime(sec) {
+  if (sec == null) return "";
+  sec = Math.max(0, Math.floor(sec));
+  if (sec >= 86400) return `${Math.floor(sec / 86400)}d`;
+  if (sec >= 3600) return `${Math.floor(sec / 3600)}h`;
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+function setSize(d, sizes) {
+  const i = sizes.indexOf(prefs.size);
+  prefs.size = sizes[Math.max(0, Math.min(sizes.length - 1, (i < 0 ? 0 : i) + d))];
+  savePrefs();
 }
 
-function badTurns() {
-  return Object.values(W.rows).filter((r) => r.col === R.human && R.bad.includes(r.cls)).map((r) => r.t).sort((a, b) => a - b);
+// ======================================================================
+// TITLE
+class TitleScene {
+  draw() {
+    page("FLIP GO", "an OGS client", `<div id="tb" class="tboard" data-k="START"></div><div class="press blink" data-k="START">PRESS START</div>`, { big: true });
+    const A = 200, cell = 22, b = 12, cv = mkCanvas(A, A), ctx = cv.getContext("2d");
+    px(ctx, PAL.wood, 0, 0, A, A);
+    px(ctx, PAL.line, 0, 0, A, 1); px(ctx, PAL.line, 0, A - 1, A, 1); px(ctx, PAL.line, 0, 0, 1, A); px(ctx, PAL.line, A - 1, 0, 1, A);
+    for (let i = 0; i < 9; i++) { px(ctx, PAL.line, b, b + i * cell, cell * 8 + 1, 1); px(ctx, PAL.line, b + i * cell, b, 1, cell * 8 + 1); }
+    for (const [x, y, c] of [[2, 2, 1], [6, 2, 2], [4, 4, 1], [2, 6, 2], [6, 6, 1]]) {
+      ctx.drawImage(shadow(9), b + x * cell - 8, b + y * cell - 8);
+      ctx.drawImage(sprite(9, c), b + x * cell - 9, b + y * cell - 9);
+    }
+    document.getElementById("tb").appendChild(cv);
+    const w = Math.min(window.innerWidth - 40, window.innerHeight * 0.45, 420), dpr = window.devicePixelRatio || 1;
+    const k = Math.max(1, Math.floor(w * dpr / A));
+    cv.style.width = cv.style.height = (A * k / dpr) + "px";
+  }
+  status() { return S ? `v ${esc(S.home.version)}` : ""; }
+  key(k) { if (k === "A" || k === "START") go(new GamesScene()); }
 }
 
-function walkStep(kind) {
-  const bad = badTurns(), t = W.t;
-  if (kind === "next") W.t = Math.min(W.T - 1, t + 1);
-  else if (kind === "prev") W.t = Math.max(W.H, t - 1);
-  else if (kind === "nmis") { const nx = bad.filter((u) => u > t); W.t = nx.length ? nx[0] : (bad[0] ?? t); }
-  else if (kind === "pmis") { const pv = bad.filter((u) => u < t); W.t = pv.length ? pv[pv.length - 1] : (bad[bad.length - 1] ?? t); }
-  W.better = false;
-  renderWalk();
+// ======================================================================
+// YOUR GAMES: offline pot, OGS-potten, eigen zoekopdrachten; NEW GAME / HISTORY
+class GamesScene {
+  constructor() { this.menu = true; this.sel = 0; this.fsel = 0; this.G = null; this.at = 0; this.cancelq = null; this.stopping = null; }
+  every() { return 5000; }
+  async load() {
+    if (!this.G || Date.now() - this.at > 20000) {
+      const r = await api("/api/games");
+      this.G = r.ok ? r.data : { games: [], seeking: [], net_down: true };
+      this.at = Date.now();
+    }
+    await loadState();
+  }
+  rows() {
+    const out = [];
+    const sv = S && S.home.saved;
+    if (sv) out.push({ kind: "offline", d: sv });
+    if (this.G) {
+      for (const g of this.G.games) out.push({ kind: "game", d: g });
+      for (const c of this.G.seeking) out.push({ kind: "seek", d: c });
+    }
+    return out;
+  }
+  draw() {
+    const rows = this.rows();
+    this.sel = Math.min(this.sel, rows.length);
+    let body = `<div class="list wide">`;
+    rows.forEach((r, i) => {
+      const d = r.d, sz = d.size ? `${d.size}x${d.size}` : "";
+      if (r.kind === "offline") body += row(i, this.sel, `vs ${clip(d.bot, 13)}`, "offline", { size: sz });
+      else if (r.kind === "game") {
+        const val = d.my_turn && d.left ? fmtTime(d.left) : d.my_turn ? "*" : esc(d.speed);
+        body += row(i, this.sel, `vs ${clip(d.opp, 13)}`, val, { size: sz, valCls: d.my_turn ? (d.left ? "" : "acc") : "" });
+      } else if (this.stopping === d.id) body += row(i, this.sel, "stopping...", "", { labCls: "dim" });
+      else if (this.cancelq === d.id) body += row(i, this.sel, "stop seeking? A/B", "", { labCls: "acc" });
+      else body += row(i, this.sel, "seeking", esc(d.speed), { labCls: "dim", size: sz });
+    });
+    body += `</div><div class="btns">` +
+      ["NEW GAME", "HISTORY"].map((l, f) => `<div class="row box${this.sel === rows.length && this.fsel === f ? " sel" : ""}" data-b="${f}">${l}</div>`).join("") +
+      `</div>`;
+    page("YOUR GAMES", this.G && this.G.me ? esc(this.G.me) : "", body);
+    scrollSel();
+  }
+  status() {
+    if (!this.G) return "loading...";
+    if (this.G.net_down) return `<span class="acc">${S && S.home.ogs ? "no wifi" : "no OGS login"}</span>`;
+    return "";
+  }
+  foot() { return "{A} open  {B} title  {X} refresh"; }
+  hover(i) { this.sel = i; draw(); }
+  pick(i) { this.sel = i; this.key("A"); }
+  button(f) { this.sel = this.rows().length; this.fsel = +f; this.key("A"); }
+  async key(k) {
+    if (this.stopping) return;
+    const rows = this.rows();
+    if (this.cancelq) {
+      if (k === "A") {
+        this.stopping = this.cancelq; this.cancelq = null; draw();
+        await api("/api/cancel", { id: this.stopping });
+        this.stopping = null; this.G = null; this.sel = 0; tick();
+      } else if (k === "B") { this.cancelq = null; draw(); }
+      return;
+    }
+    if (k === "d") this.sel = Math.min(rows.length, this.sel + 1);
+    else if (k === "u") this.sel = Math.max(0, this.sel - 1);
+    else if ((k === "l" || k === "r") && this.sel === rows.length) this.fsel = 1 - this.fsel;
+    else if (k === "B") return go(new TitleScene());
+    else if (k === "X") { this.G = null; draw(); return tick(); }
+    else if (k === "A") {
+      if (this.sel === rows.length) return go(this.fsel ? new HistoryScene() : new NewGameScene());
+      const r = rows[this.sel];
+      if (r.kind === "offline") { if ((await api("/api/continue", {})).ok) return go(new GameScene()); }
+      else if (r.kind === "game") { if ((await api("/api/open", { gid: r.d.id })).ok) return go(new GameScene()); }
+      else this.cancelq = r.d.id;
+    }
+    draw();
+  }
 }
 
+// ======================================================================
+// NEW GAME: DAILY / LIVE (zoekopdracht op OGS), BOTS (bloemenladder), OFFLINE (KataGo hier)
+class NewGameScene {
+  constructor() { this.menu = true; this.sel = 0; this.msg = ""; }
+  every() { return 5000; }
+  load() { return loadState(); }
+  opts() {
+    const h = S.home;
+    const all = [["DAILY", h.time.daily, "daily"], ["LIVE", h.time.live, "live"], ["BOTS", "ogs ladder", "bots"], ["OFFLINE", "local bot", "offline"]];
+    return h.ogs ? all : all.slice(3);
+  }
+  draw() {
+    if (!S) return page("NEW GAME", "", "");
+    const o = this.opts();
+    this.sel = Math.min(this.sel, o.length - 1);
+    page("NEW GAME", sizeSel(prefs.size, `ranked - ${esc(S.home.rules)}`),
+      `<div class="list">${o.map(([l, v], i) => row(i, this.sel, l, esc(v))).join("")}</div>`);
+  }
+  status() { return this.msg; }
+  foot() { return "{A} choose  {B} back  {l}{r} size"; }
+  hover(i) { this.sel = i; draw(); }
+  pick(i) { this.sel = i; this.key("A"); }
+  async key(k) {
+    if (!S || this.msg === "posting...") return;
+    const o = this.opts();
+    if (k === "d") this.sel = Math.min(o.length - 1, this.sel + 1);
+    else if (k === "u") this.sel = Math.max(0, this.sel - 1);
+    else if (k === "l" || k === "r") setSize(k === "l" ? -1 : 1, S.home.sizes);
+    else if (k === "B") return go(new GamesScene());
+    else if (k === "A") {
+      const what = o[this.sel][2];
+      if (what === "bots") return go(new FlowerScene());
+      if (what === "offline") return go(new OfflineScene());
+      this.msg = "posting..."; draw();
+      const r = await api("/api/seek", { speed: what, size: prefs.size });
+      this.msg = r.ok ? "" : "failed";
+      if (r.ok) return go(new GamesScene());
+    }
+    draw();
+  }
+}
+
+// ======================================================================
+// FLOWER LADDER: OGS-bots van zwak naar sterk; A = uitdagen (daily)
+class FlowerScene {
+  constructor() { this.menu = true; this.sel = 3; this.F = null; this.msg = ""; }
+  every() { return this.F && this.F.some((f) => !f.rank) ? 2000 : 8000; }
+  async load() { const r = await api("/api/flowers"); if (r.ok) this.F = r.data; await loadState(); }
+  draw() {
+    const F = this.F || [];
+    this.sel = Math.min(this.sel, Math.max(0, F.length - 1));
+    page("FLOWER LADDER", sizeSel(prefs.size, "daily"),
+      `<div class="list">${F.map((f, i) => row(i, this.sel, esc(f.name), f.rank ? esc(f.rank) : "...")).join("")}</div>`);
+    scrollSel();
+  }
+  status() { return this.F ? this.msg : "loading..."; }
+  foot() { return "{A} challenge  {B} back  {l}{r} size"; }
+  hover(i) { this.sel = i; draw(); }
+  pick(i) { this.sel = i; this.key("A"); }
+  async key(k) {
+    if (!this.F || this.msg === "challenging...") return;
+    if (k === "d") this.sel = Math.min(this.F.length - 1, this.sel + 1);
+    else if (k === "u") this.sel = Math.max(0, this.sel - 1);
+    else if (k === "l" || k === "r") setSize(k === "l" ? -1 : 1, S.home.sizes);
+    else if (k === "B") return go(new NewGameScene());
+    else if (k === "A") {
+      this.msg = "challenging..."; draw();
+      const r = await api("/api/challenge", { pid: this.F[this.sel].pid, size: prefs.size });
+      if (r.ok) return go(new GameScene());
+      this.msg = r.status === 409 ? "no response" : "failed";
+    }
+    draw();
+  }
+}
+
+// ======================================================================
+// OFFLINE: KataGo op de server; CONTINUE + de bots met hun niveau
+class OfflineScene {
+  constructor() { this.menu = true; this.sel = 0; }
+  enter() { api("/api/preload", { size: prefs.size }); }
+  every() { return S && S.home.loading != null ? 400 : 5000; }
+  load() { return loadState(); }
+  hc() { const h = S.home.handicaps[prefs.size] || [0], v = prefs.hc[prefs.size] || 0; return h.includes(v) ? v : 0; }
+  rows() { return (S.home.saved ? [{ cont: true }] : []).concat(S.home.bots.map((b) => ({ bot: b }))); }
+  draw() {
+    if (!S) return page("OFFLINE", "", "");
+    const h = this.hc(), rows = this.rows();
+    const komi = h ? S.home.komi.handicap : S.home.komi.even;
+    this.sel = Math.min(this.sel, rows.length - 1);
+    const sv = S.home.saved;
+    page("OFFLINE", sizeSel(prefs.size, `${h ? h + " stones" : "even"} - komi ${komi}`),
+      `<div class="list">${rows.map((r, i) => r.cont ?
+        row(i, this.sel, "CONTINUE", `${clip(sv.bot, 8)} ${sv.size}x${sv.size}`) :
+        row(i, this.sel, esc(r.bot.name), esc(r.bot.level || ""))).join("")}</div>`, { subCls: h ? "acc" : "" });
+    scrollSel();
+  }
+  status() { return S && S.home.loading != null ? `loading ${bar(S.home.loading)}` : ""; }
+  foot() { return "{A} play  {B} back  {X} stones  {START} stats"; }
+  hover(i) { this.sel = i; draw(); }
+  pick(i) { this.sel = i; this.key("A"); }
+  async key(k) {
+    if (!S) return;
+    const rows = this.rows();
+    if (k === "d") this.sel = Math.min(rows.length - 1, this.sel + 1);
+    else if (k === "u") this.sel = Math.max(0, this.sel - 1);
+    else if (k === "l" || k === "r") { setSize(k === "l" ? -1 : 1, S.home.sizes); api("/api/preload", { size: prefs.size }).then(tick); }
+    else if (k === "X") {
+      const hs = S.home.handicaps[prefs.size] || [0];
+      prefs.hc[prefs.size] = hs[(hs.indexOf(this.hc()) + 1) % hs.length]; savePrefs();
+    } else if (k === "B") return go(new NewGameScene());
+    else if (k === "START") return go(new StatsScene(() => go(new OfflineScene())));
+    else if (k === "A") {
+      const r = rows[this.sel];
+      const res = r.cont ? await api("/api/continue", {}) :
+        await api("/api/new", { bot: r.bot.name, size: prefs.size, handicap: this.hc() });
+      if (res.ok) return go(new GameScene());
+    }
+    draw();
+  }
+}
+
+// ======================================================================
+// De pot (OGS of offline): bord links, zijpaneel rechts; START = menu PASS / RESIGN / INFO / QUIT
+const MENU = ["PASS", "RESIGN", "INFO", "QUIT"];
+class GameScene {
+  constructor() {
+    this.cursor = null; this.keyCursor = false; this.touch = null; this.optim = null;
+    this.menuSel = null; this.ask = null; this.info = false; this.lastN = -1; this.cv = null;
+  }
+  every() {
+    const g = S && S.game;
+    if (!g) return 1000;
+    if (g.busy || g.loading != null) return 400;
+    if (g.review && g.review.state === "analysing") return 1000;
+    if (g.kind === "ogs") return g.my_turn ? 5000 : 1500;
+    return 0;
+  }
+  async load() { await loadState(); this.loaded = true; }
+  mount() {
+    app.className = "data";
+    app.innerHTML = `<div class="game"><div id="bw"></div><div class="side">
+      <div class="plate box" id="p1"></div><div class="plate box" id="p2"></div>
+      <div id="mid"></div><div class="msg box" id="msg"></div><div id="act"></div></div></div>`;
+    this.cv = mkCanvas(212, 212, "board");
+    this.cv.style.touchAction = "none";
+    document.getElementById("bw").appendChild(this.cv);
+    this.wire(this.cv);
+  }
+  draw() {
+    const g = S && S.game;
+    if (!g) {                                    // pas terug als de server zegt dat er geen pot is
+      if (this.loaded) return go(new GamesScene());
+      app.innerHTML = "";
+      return;
+    }
+    if (!this.cv || !document.body.contains(this.cv)) this.mount();
+    const u = U();
+    fitBoard(this.cv, narrow() ? Math.min(window.innerWidth - 12 * u, window.innerHeight * 0.62)
+      : Math.min(window.innerHeight - 40 * u, window.innerWidth - 150 * u));
+    if (this.optim && (!g.busy || g.board[this.optim.y][this.optim.x])) this.optim = null;
+    if (this.lastN >= 0 && g.moves > this.lastN && !this.optimSound) sound();
+    this.optimSound = false;
+    this.lastN = g.moves;
+    this.drawBoard();
+    const playing = g.phase === "play";
+    for (const c of [1, 2]) {
+      const el = document.getElementById("p" + c), on = playing && g.turn === c;
+      el.innerHTML = `${on ? '<span class="tri mv"></span>' : ""}<div class="l1">${stoneImg(c)}<span>${clip(g.names[c - 1], 12)}</span>` +
+        `<span class="dim">${esc((g.ranks || [])[c - 1] || "")}</span></div>` +
+        `<div class="l2"><span>c:${g.caps[c - 1]}</span><span class="t${on ? " on" : ""}">${esc(g.times[c - 1] || "")}</span></div>`;
+    }
+    document.getElementById("mid").innerHTML = this.midHtml(g);
+    let m = `<div>${esc(g.msg)}</div>`;
+    if (g.busy && g.loading != null) m += `<div>${bar(g.loading)}</div>`;
+    document.getElementById("msg").innerHTML = m;
+    const canPlay = this.cursor && this.cursor.touch && this.canPlay(this.cursor);
+    document.getElementById("act").innerHTML = canPlay ? `<div class="playbtn box go" data-b="play">PLAY ${coord([this.cursor.x, this.cursor.y], g.size)}</div>` : "";
+  }
+  midHtml(g) {
+    const box = (inner, cls = "pane c") => `<div class="box ${cls}">${inner}</div>`;
+    if (this.ask) return box(`<div>${this.ask}?</div><div data-k="A">A yes</div><div class="dim" data-k="B">B no</div>`);
+    if (this.menuSel !== null) return box(MENU.map((it, i) => `<div class="${i === this.menuSel ? "sel" : ""}" data-i="${i}">${it}</div>`).join(""), "menu");
+    if (this.info) return box(`<div>${esc(g.speed || "offline")}</div><div class="dim">${clip(g.rules, 10)}</div>` +
+      `<div>komi ${g.komi}</div><div>move ${g.moves}</div><div class="dim" data-k="B">B close</div>`, "pane");
+    if (g.phase === "finished" && g.result) {
+      const won = g.result.winner === g.human, rv = g.review;
+      let tail = `<div class="dim" data-k="B">B games</div>`;
+      if (rv && rv.state === "analysing") tail = `<div class="dim">analysing</div><div>${bar(rv.p)}</div>`;
+      else if (rv && rv.state === "done") tail = `<div class="dim" data-k="A">A review</div>`;
+      else if (rv && rv.error) tail = `<div class="dim">${esc(rv.error)}</div>` + tail;
+      return box(`<div>${won ? "YOU WON" : "YOU LOST"}</div><div>${esc(g.result.how)}</div>${tail}`);
+    }
+    if (g.phase === "stone removal" && !g.busy) return box(`<div>COUNTING</div><div data-k="A">A accept</div><div class="dim" data-k="B">B games</div>`);
+    return "";
+  }
+  canPlay(p) { const g = S.game; return !!p && g.phase === "play" && g.my_turn && !g.busy && !this.optim && !g.board[p.y][p.x]; }
+  drawBoard() {
+    const g = S.game, b = g.board.map((r) => r.slice());
+    if (this.optim) b[this.optim.y][this.optim.x] = this.optim.c;
+    let cur = null;
+    if (this.cursor && this.menuSel === null && !this.info && !this.ask && g.phase === "play") {
+      const ok = this.canPlay(this.cursor);
+      if (this.cursor.touch) cur = { ...this.cursor, c: ok ? g.human : 0, corners: true };
+      else if (this.keyCursor) cur = { ...this.cursor, c: ok ? g.human : 0, corners: !ok };
+      else if (ok) cur = { ...this.cursor, c: g.human, alpha: 0.6 };
+    }
+    drawBoard(this.cv, g.size, b, { last: this.optim ? [this.optim.x, this.optim.y] : g.last, cursor: cur });
+  }
+  wire(cv) {
+    const n = () => S.game.size;
+    cv.addEventListener("pointerdown", (ev) => {
+      if (!S.game || ev.pointerType === "mouse") return;
+      const p = pointAt(cv, n(), ev, true);
+      if (!p) return;
+      cv.setPointerCapture(ev.pointerId);
+      this.keyCursor = false;
+      this.touch = { same: !!this.cursor && this.cursor.touch && this.cursor.x === p.x && this.cursor.y === p.y, moved: false };
+      this.cursor = { ...p, touch: true };
+      this.draw();
+    });
+    cv.addEventListener("pointermove", (ev) => {
+      if (!S.game) return;
+      if (ev.pointerType === "mouse") {
+        const p = pointAt(cv, n(), ev, false);
+        if (this.keyCursor && !p) return;
+        this.keyCursor = false;
+        if ((p && this.cursor && p.x === this.cursor.x && p.y === this.cursor.y) || (!p && !this.cursor)) return;
+        this.cursor = p; this.drawBoard();
+      } else if (this.touch) {
+        const p = pointAt(cv, n(), ev, true);
+        if (p && (p.x !== this.cursor.x || p.y !== this.cursor.y)) { this.cursor = { ...p, touch: true }; this.touch.moved = true; this.draw(); }
+      }
+    });
+    cv.addEventListener("pointerleave", (ev) => {
+      if (ev.pointerType === "mouse" && !this.keyCursor && this.cursor) { this.cursor = null; this.drawBoard(); }
+    });
+    cv.addEventListener("pointerup", (ev) => {
+      if (!S.game) return;
+      if (ev.pointerType === "mouse") { if (ev.button === 0) this.play(pointAt(cv, n(), ev, false)); }
+      else if (this.touch) { const t = this.touch; this.touch = null; if (t.same && !t.moved) this.play(this.cursor); }
+    });
+    cv.addEventListener("pointercancel", () => { this.touch = null; });
+  }
+  async play(p) {
+    if (!this.canPlay(p)) return;
+    const g = S.game;
+    this.optim = { x: p.x, y: p.y, c: g.human };
+    this.optimSound = true;
+    sound();
+    if (!this.keyCursor) this.cursor = null;
+    this.draw();
+    const r = await api("/api/move", { x: p.x, y: p.y });
+    if (!r.ok) this.optim = null;
+    tick();
+  }
+  async act(what) { this.ask = null; this.draw(); await api("/api/" + what, {}); tick(); }
+  leave() { api("/api/leave", {}); go(new GamesScene()); }
+  foot() {
+    const g = S && S.game;
+    if (!g) return "";
+    if (g.phase === "finished") return g.review && g.review.state === "done" ? "{A} review  {B} games" : "{B} games";
+    if (g.phase === "stone removal") return "{A} accept  {B} games";
+    return narrow() ? "{START} menu  {B} games" : "{A} play  {START} menu  {B} games";
+  }
+  pick(i) { if (this.menuSel !== null) { this.menuSel = i; this.key("A"); } }
+  hover(i) { if (this.menuSel !== null) { this.menuSel = i; this.draw(); } }
+  button(b) { if (b === "play" && this.cursor) this.play(this.cursor); }
+  key(k) {
+    const g = S && S.game;
+    if (!g) return;
+    if (this.ask) {
+      if (k === "A") this.act(this.ask === "PASS" ? "pass" : "resign");
+      else if (k === "B") { this.ask = null; this.draw(); }
+      return;
+    }
+    if (this.info) { if (k === "A" || k === "B") { this.info = false; this.draw(); } return; }
+    if (this.menuSel !== null) {
+      if (k === "d") this.menuSel = (this.menuSel + 1) % MENU.length;
+      else if (k === "u") this.menuSel = (this.menuSel + MENU.length - 1) % MENU.length;
+      else if (k === "B" || k === "START") this.menuSel = null;
+      else if (k === "A") {
+        const it = MENU[this.menuSel];
+        this.menuSel = null;
+        if (it === "PASS") { if (g.my_turn) this.ask = "PASS"; }
+        else if (it === "RESIGN") this.ask = "RESIGN";
+        else if (it === "INFO") this.info = true;
+        else if (it === "QUIT") return this.leave();
+      }
+      return this.draw();
+    }
+    if (g.phase === "finished") {
+      if (k === "A" && g.review && g.review.state === "done") go(new ReviewScene(g.key, () => go(new GameScene())));
+      else if (k === "B") this.leave();
+      return;
+    }
+    if (g.phase === "stone removal") { if (k === "A") this.act("accept"); else if (k === "B") this.leave(); return; }
+    if (k === "START") { this.menuSel = 0; if (!this.keyCursor) this.cursor = null; return this.draw(); }
+    if (k === "B") return this.leave();
+    if ("udlr".includes(k)) {
+      const n = g.size;
+      const c = this.cursor && !this.cursor.touch ? this.cursor : { x: g.last ? g.last[0] : n >> 1, y: g.last ? g.last[1] : n >> 1 };
+      const d = this.keyCursor ? { u: [0, -1], d: [0, 1], l: [-1, 0], r: [1, 0] }[k] : [0, 0];
+      this.cursor = { x: Math.max(0, Math.min(n - 1, c.x + d[0])), y: Math.max(0, Math.min(n - 1, c.y + d[1])) };
+      this.keyCursor = true;
+      return this.draw();
+    }
+    if (k === "A" && this.cursor && (this.cursor.touch || this.keyCursor)) return this.play(this.cursor);
+  }
+}
+
+// ======================================================================
+// REVIEW: samenvatting (grafiek, accuracy, zetklassen, fases) en zet voor zet, zoals chess.com
+const PHASES = [["open", "Opening"], ["mid", "Middle"], ["end", "Endgame"]];
+const moveAcc = (lost) => 100 * Math.exp(-Math.max(0, lost) / 5);      // review.move_acc
+class ReviewScene {
+  constructor(key, back) {
+    this.rkey = key; this.back = back; this.R = null; this.st = null;
+    this.walk = false; this.t = 0; this.better = false;
+  }
+  every() { return this.R ? 0 : 1000; }
+  async load() {
+    if (this.R) return;
+    const r = await api("/api/review" + (this.rkey ? "?key=" + encodeURIComponent(this.rkey) : ""));
+    if (!r.ok) { this.st = { state: "error", error: "failed" }; return; }
+    this.st = r.data;
+    if (r.data.state === "done") this.prep(r.data.review);
+  }
+  prep(R) {
+    this.R = R;
+    const n = R.size, H = R.handicap || 0, b = Array.from({ length: n }, () => Array(n).fill(0));
+    this.boards = [];
+    R.game_moves.forEach(([x, y], t) => { this.boards.push(b.map((r) => r.slice())); applyMove(b, x, y, colorAt(t, H)); });
+    this.final = b;
+    this.rows = {};
+    for (const row of R.rows) this.rows[row.t] = row;
+    this.H = H; this.T = R.game_moves.length; this.human = R.human || 1;
+    this.t = H;
+    const side = (mine) => R.rows.filter((r) => (r.col === this.human) === mine);
+    const acc = (rs) => (rs.length ? rs.reduce((s, r) => s + moveAcc(r.lost), 0) / rs.length : null);
+    this.acc = { me: R.accuracy ?? acc(side(true)), opp: acc(side(false)) };
+    this.phase = {};
+    for (const [ph] of PHASES) this.phase[ph] = { me: acc(side(true).filter((r) => r.phase === ph)), opp: acc(side(false).filter((r) => r.phase === ph)) };
+  }
+  names() {
+    const opp = this.R.bot || "opp";
+    return this.human === 1 ? ["you", opp] : [opp, "you"];
+  }
+  draw() {
+    if (!this.R) {
+      const st = this.st, err = st && st.state === "error";
+      return page("REVIEW", "", `<div class="list"><div class="row box"><span class="lab">${err ? esc(st.error) : "analysing"}</span>` +
+        (st && st.state === "analysing" ? bar(st.p) : "") + `</div></div>`, { data: true });
+    }
+    const R = this.R, nm = this.names();
+    app.className = "data";
+    const pl = (c) => {
+      const me = c === this.human, a = me ? this.acc.me : this.acc.opp;
+      return `<div class="rv-pl">${stoneImg(c)}<span>${clip(nm[c - 1], 14)}</span>` +
+        `<span class="dim">${!me && R.opp_rank ? esc(R.opp_rank) + " " : ""}${a != null ? Math.round(a) + "%" : ""}</span></div>`;
+    };
+    const top = this.human === 1 ? 2 : 1;
+    app.innerHTML = `<div class="rv"><div class="rv-left">${pl(top)}<div class="rv-brd"><div class="evalbar" id="ev"><i></i><b></b></div><div id="bw"></div></div>${pl(3 - top)}</div>` +
+      `<div class="rv-panel">${this.walk ? this.walkPanel() : this.summary()}</div></div>`;
+    const cv = mkCanvas(212, 212, "board");
+    document.getElementById("bw").appendChild(cv);
+    const u = U();
+    fitBoard(cv, narrow() ? Math.min(window.innerWidth - 24 * u, window.innerHeight * 0.6)
+      : Math.min(window.innerHeight - 72 * u, window.innerWidth - 230 * u));
+    this.drawBoard(cv);
+    const ev = document.getElementById("ev");
+    ev.style.height = cv.style.height;
+    this.drawEval(ev);
+    const gc = document.getElementById("graph");
+    if (gc) {
+      const g = mkCanvas(16, 16, "graph");
+      gc.appendChild(g);
+      sizeCanvas(g, gc.clientWidth, 40 * u);
+      drawGraph(g, R, this.human, this.walk ? this.t - this.H + 1 : null);
+      g.addEventListener("click", (e) => {
+        const rc = g.getBoundingClientRect(), L = (R.leads || []).length;
+        if (L < 2) return;
+        const i = Math.round((e.clientX - rc.left) / rc.width * (L - 1));
+        this.walk = true; this.better = false;
+        this.t = Math.max(this.H, Math.min(this.T - 1, this.H + i - 1));
+        draw();
+      });
+    }
+    const cur = app.querySelector(".moves .cur");
+    if (cur) { const box = cur.parentElement; box.scrollTop = Math.max(0, cur.offsetTop - box.offsetTop - box.clientHeight / 2); }
+  }
+  drawEval(ev) {
+    const L = this.R.leads || [];
+    const i = this.walk ? this.t - this.H + 1 : L.length - 1;
+    const lead = L[Math.max(0, Math.min(L.length - 1, i))] || 0;            // zwart-perspectief
+    const share = 0.5 + 0.5 * Math.tanh(lead / 12);
+    ev.querySelector("i").style.height = `calc(${(share * 100).toFixed(1)}% - 2 * var(--u))`;
+    const b = ev.querySelector("b");
+    b.textContent = Math.abs(lead) >= 10 ? Math.round(Math.abs(lead)) : Math.abs(lead).toFixed(1);
+    b.style.top = lead >= 0 ? "calc(3 * var(--u))" : "auto";             // getal aan de kant van wie voor staat
+    b.style.bottom = lead >= 0 ? "auto" : "calc(3 * var(--u))";
+    b.style.color = css(lead >= 0 ? "box" : "text");
+  }
+  drawBoard(cv) {
+    const R = this.R, n = R.size;
+    if (!this.walk) {
+      const last = R.game_moves.length ? R.game_moves[R.game_moves.length - 1] : null;
+      return drawBoard(cv, n, this.final, { last: last && last[0] >= 0 ? last : null });
+    }
+    const t = this.t, row = this.rows[t], [x, y] = R.game_moves[t], c = colorAt(t, this.H);
+    const played = x < 0 ? null : [x, y], marks = [];
+    if (this.better && row && row.answer) {
+      betterLine(row).forEach((p, k) => marks.push({ kind: "num", p, c: k % 2 === 0 ? c : 3 - c, num: k + 1 }));
+      marks.push({ kind: "ring", p: row.answer });
+    } else {
+      marks.push({ kind: "played", p: played, c, color: row ? CLS_COL[row.cls] : "text_dim" });
+      if (row && row.answer && R.bad.includes(row.cls) && !(played && row.answer[0] === played[0] && row.answer[1] === played[1]))
+        marks.push({ kind: "ring", p: row.answer });
+    }
+    drawBoard(cv, n, this.boards[t], { marks });
+  }
+  summary() {
+    const R = this.R, nm = this.names(), me = this.human, f = (v) => (v == null ? "-" : Math.round(v));
+    let t = `<div class="box pane"><div class="hd"><span>GAME REVIEW</span><span class="${R.won ? "grn" : "acc"}">${R.won ? "won" : "lost"}</span></div><div id="graph"></div></div>`;
+    t += `<div class="box pane"><div class="tbl"><span></span><span class="nm">${clip(nm[me - 1], 8)}</span><span class="nm">${clip(nm[2 - me], 8)}</span>` +
+      `<span>Accuracy</span><span class="accb me">${f(this.acc.me)}</span><span class="accb">${f(this.acc.opp)}</span>` +
+      R.classes.map(([k, lab]) => `<span class="lb"><span class="sq" style="background:${css(CLS_COL[k])}"></span>${esc(lab)}</span>` +
+        `<span class="r">${(R.me || {})[k] || 0}</span><span class="r">${(R.opp || {})[k] || 0}</span>`).join("") + `</div></div>`;
+    t += `<div class="box pane"><div class="tbl">` + PHASES.map(([ph, lab]) =>
+      `<span>${lab}</span><span class="r">${f(this.phase[ph].me)}</span><span class="r">${f(this.phase[ph].opp)}</span>`).join("") + `</div></div>`;
+    t += `<div class="box startbtn" data-k="A">START REVIEW</div>`;
+    return t;
+  }
+  walkPanel() {
+    const R = this.R, n = R.size, t = this.t, row = this.rows[t], c = colorAt(t, this.H);
+    const who = c === this.human ? "you" : clip(R.bot || "opp", 10);
+    let p = `<div class="box pane">`;
+    if (row) {
+      const [, lab, sym] = R.classes.find((k) => k[0] === row.cls);
+      p += `<div class="cls"><span class="badge" style="background:${css(CLS_COL[row.cls])}">${esc(sym || (row.cls === "best" ? "*" : "+"))}</span>` +
+        `<span style="color:${css(CLS_COL[row.cls])}">${esc(lab)}</span><span class="pts">${row.cls === "best" ? "top" : "-" + Math.max(0, row.lost).toFixed(1)}</span></div>`;
+    } else p += `<div class="cls dim">no eval</div>`;
+    p += `<div class="kv"><span>#${t - this.H + 1} ${coord(R.game_moves[t], n)}</span><span class="dim">${who}</span></div>`;
+    if (row && row.answer && R.bad.includes(row.cls)) p += `<div class="kv"><span class="grn">best ${coord(row.answer, n)}</span>` +
+      (row.cat ? `<span class="dim">${esc((R.cats[row.cat] || [row.cat])[0])}</span>` : "") + `</div>`;
+    p += `</div>`;
+    p += `<div class="tools"><div class="box${this.better ? " on" : ""}" data-k="A">BEST</div><div class="box" data-k="d">MISTAKE ${ar("d")}</div></div>`;
+    p += `<div class="box pane"><div id="graph"></div></div>`;
+    let mv = "";
+    for (let k = this.H; k < this.T; k += 2) {
+      mv += `<span class="n">${(k - this.H) / 2 + 1}.</span>`;
+      for (const u of [k, k + 1]) {
+        if (u >= this.T) { mv += "<span></span>"; continue; }
+        const r = this.rows[u], cls = r && R.bad.includes(r.cls) ? r.cls : "";
+        mv += `<span class="m ${cls}${u === t ? " cur" : ""}" data-i="${u}">${cls ? `<span class="sq" style="background:${css(CLS_COL[cls])}"></span>` : ""}${coord(R.game_moves[u], n)}</span>`;
+      }
+    }
+    p += `<div class="box moves">${mv}</div>`;
+    p += `<div class="nav"><div class="box" data-k="home"><span class="bar-ic"></span>${ar("l")}</div><div class="box" data-k="l">${ar("l")}</div>` +
+      `<div class="box" data-k="r">${ar("r")}</div><div class="box" data-k="end">${ar("r")}<span class="bar-ic"></span></div></div>`;
+    return p;
+  }
+  bad() { return Object.values(this.rows).filter((r) => r.col === this.human && this.R.bad.includes(r.cls)).map((r) => r.t).sort((a, b) => a - b); }
+  foot() {
+    if (!this.R) return "{B} back";
+    return this.walk ? (narrow() ? "{A} best  {B} summary" : "{l}{r} move  {u}{d} mistake  {A} best  {B} summary") : "{A} start review  {B} back";
+  }
+  pick(i) { this.t = i; this.better = false; draw(); }
+  key(k) {
+    if (!this.R) { if (k === "B") this.back(); return; }
+    if (!this.walk) {
+      if (k === "A" || k === "r") { this.walk = true; this.t = this.H; this.better = false; draw(); }
+      else if (k === "B") this.back();
+      return;
+    }
+    const bad = this.bad(), t = this.t;
+    if (k === "r") this.t = Math.min(this.T - 1, t + 1);
+    else if (k === "l") this.t = Math.max(this.H, t - 1);
+    else if (k === "home") this.t = this.H;
+    else if (k === "end") this.t = this.T - 1;
+    else if (k === "d") { const nx = bad.filter((u) => u > t); this.t = nx.length ? nx[0] : (bad[0] ?? t); }
+    else if (k === "u") { const pv = bad.filter((u) => u < t); this.t = pv.length ? pv[pv.length - 1] : (bad[bad.length - 1] ?? t); }
+    else if (k === "A") { const row = this.rows[t]; if (row && row.answer) this.better = !this.better; return draw(); }
+    else if (k === "B") { this.walk = false; return draw(); }
+    else return;
+    this.better = false;
+    draw();
+  }
+}
 function betterLine(row) {               // zoals MomentScene_line: betere zet + vervolg (max 3)
   const pv = [];
   for (const p of (row.pv || []).slice(0, 3)) { if (!p) break; pv.push(p); }
@@ -531,117 +967,150 @@ function betterLine(row) {               // zoals MomentScene_line: betere zet +
   if (a && (!pv.length || pv[0][0] !== a[0] || pv[0][1] !== a[1])) return [a, ...pv.slice(0, 2)];
   return pv;
 }
-
-const coord = (p, n) => (p ? `${COLS[p[0]]}${n - p[1]}` : "pass");
-
-function renderWalk() {
-  const r = R, n = r.size, t = W.t, H = W.H, c = colorAt(t, H), mine = c === r.human;
-  const row = mine ? W.rows[t] : null;     // bot-zet: geen klasse, ring of fouttype
-  const [x, y] = r.game_moves[t], played = x < 0 ? null : [x, y];
-  const cls = row ? row.cls : null;
-  const marks = [];
-  if (W.better && row && row.answer) {
-    betterLine(row).forEach((p, k) => marks.push({ kind: "num", p, c: k % 2 === 0 ? c : 3 - c, num: k + 1 }));
-    marks.push({ kind: "ring", p: row.answer });
-  } else {
-    marks.push({ kind: "played", p: played, c, color: CLS_COL[cls] || "dim" });
-    if (row && row.answer && cls && r.bad.includes(cls) && !(played && played[0] === row.answer[0] && played[1] === row.answer[1]))
-      marks.push({ kind: "ring", p: row.answer });
+// stand in jouw perspectief (omhoog = jij voor), zoals GameReviewScene; cur = index in leads
+function drawGraph(cv, R, human, cur) {
+  const ctx = cv.getContext("2d"), W = cv.width, Hh = cv.height;
+  px(ctx, PAL.box, 0, 0, W, Hh);
+  const sg = human === 1 ? 1 : -1, L = (R.leads || []).map((v) => v * sg);
+  const ym = Math.floor(Hh / 2), hh = ym - 3;
+  if (L.length < 2) { px(ctx, PAL.box_dk, 0, ym, W, 1); return; }
+  const m = Math.max(...L.map(Math.abs)), cap = [10, 20, 30, 50, 80, 160].find((k) => m <= k) || 160;
+  const X = (i) => Math.round(i * (W - 1) / (L.length - 1));
+  const Y = (v) => ym - Math.round(Math.max(-cap, Math.min(cap, v)) / cap * hh);
+  for (let x = 0; x < W; x++) {                      // vlak onder de lijn: groen = jij voor, rood = achter
+    const f = x * (L.length - 1) / (W - 1), i = Math.min(L.length - 2, Math.floor(f));
+    const y = Y(L[i] + (L[i + 1] - L[i]) * (f - i));
+    if (y < ym) px(ctx, PAL.tint_good, x, y, 1, ym - y); else if (y > ym) px(ctx, PAL.tint_bad, x, ym + 1, 1, y - ym);
   }
-  drawBoard($("#wboard"), n, W.boards[t], { marks });
-
-  const other = "bot";
-  const mv = $("#w-move");
-  mv.replaceChildren(el("div", "msg", `#${t - H + 1} ${coord(played, n)}`),
-    el("div", "sub", `${mine ? "you" : other} · ${t - H + 1}/${W.T - H}`));
-  const k = t - H + 1;
-  if (k < r.leads.length) {
-    const lead = r.leads[k] * (r.human === 1 ? 1 : -1);
-    const d = el("div", "", `${lead >= 0 ? "you" : other} +${Math.abs(lead).toFixed(1)}`);
-    d.style.color = C(lead >= 0 ? "green" : "accent"); d.style.marginTop = "4px"; d.style.fontWeight = "600";
-    mv.append(d);
+  px(ctx, PAL.box_dk, 0, ym, W, 1);
+  for (let i = 1; i < L.length; i++) line(ctx, PAL.text, X(i - 1), Y(L[i - 1]), X(i), Y(L[i]));
+  for (const row of R.rows) {
+    const i = row.t - (R.handicap || 0) + 1;            // stand na deze zet
+    if (row.col === human && R.errors.includes(row.cls) && i >= 0 && i < L.length) px(ctx, PAL[CLS_COL[row.cls]], X(i) - 2, Y(L[i]) - 2, 5, 5);
   }
-
-  const cb = $("#w-cls");
-  cb.replaceChildren();
-  if (row) {
-    const [, lab, sym] = r.classes.find((q) => q[0] === cls);
-    const l = el("div", "cls-line", (lab + " " + sym).trim()); l.style.color = C(CLS_COL[cls]);
-    cb.append(l, el("div", "sub", cls !== "best" ? `-${Math.max(0, row.lost).toFixed(1)} pts` : "top move"));
-    if (row.answer && r.bad.includes(cls)) { const b = el("div", "", `best ${coord(row.answer, n)}`); b.style.color = C("green"); cb.append(b); }
-  } else if (mine) cb.append(el("div", "sub", "no eval"));
-
-  const cat = $("#w-cat");
-  cat.replaceChildren();
-  if (row && row.cat) {
-    const cc = r.cats[row.cat] || [row.cat, "", ""];
-    cat.append(el("div", "cls-line", cc[0]), el("div", "sub", `${cc[1]} ${cc[2]}`.trim()));
-  }
-  cb.hidden = !cb.childElementCount; cat.hidden = !cat.childElementCount;
-  const bt = $("#w-better");
-  bt.hidden = !(row && row.answer);
-  bt.textContent = W.better ? "PLAYED" : "BETTER";
+  if (cur != null && cur >= 0 && cur < L.length) { px(ctx, PAL.accent, X(cur), 0, 1, Hh); px(ctx, PAL.accent, X(cur) - 1, Y(L[cur]) - 1, 3, 3); }
 }
 
-$("#w-prev").onclick = () => walkStep("prev");
-$("#w-next").onclick = () => walkStep("next");
-$("#w-pmis").onclick = () => walkStep("pmis");
-$("#w-nmis").onclick = () => walkStep("nmis");
-$("#w-better").onclick = () => { W.better = !W.better; renderWalk(); };
-$("#w-back").onclick = () => { view = "review"; render(); };
-
-// ---------- toetsen ----------
-document.addEventListener("keydown", (ev) => {
-  if (!S || ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  const k = ev.key;
-  const enter = k === "Enter" || k === " ", back = k === "Backspace" || k === "Escape";
-  let used = true;
-  if (view === "home") {
-    if (k === "ArrowDown") { sel = Math.min(rows.length - 1, sel + 1); renderHome(); }
-    else if (k === "ArrowUp") { sel = Math.max(0, sel - 1); renderHome(); }
-    else if (k === "ArrowLeft") setSize(-1);
-    else if (k === "ArrowRight") setSize(1);
-    else if (k === "r" || k === "R") cycleHandicap();
-    else if (enter) start();
-    else used = false;
-  } else if (view === "play") {
-    const g = S.game, n = g.size;
-    if (ask) {
-      if (enter) act(ask);
-      else if (back) { ask = null; renderPlay(); }
-      else used = false;
-    } else if (g.result) {
-      if (enter && g.review && g.review.state === "done") openReview();
-      else if (back) leave();
-      else used = false;
-    } else if (k.startsWith("Arrow")) {
-      if (!cursor) cursor = { x: n >> 1, y: n >> 1 };
-      else {
-        const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
-        cursor = { x: Math.max(0, Math.min(n - 1, cursor.x + d[0])), y: Math.max(0, Math.min(n - 1, cursor.y + d[1])) };
-      }
-      keyCursor = true; renderPlay();
-    } else if (enter && cursor) play(cursor);
-    else if ((k === "p" || k === "P") && g.my_turn) { ask = "pass"; renderPlay(); }
-    else if (back) leave();
-    else used = false;
-  } else if (view === "review") {
-    if (enter) openWalk();
-    else if (back) { view = "play"; render(); }
-    else used = false;
-  } else if (view === "walk") {
-    if (k === "ArrowRight") walkStep("next");
-    else if (k === "ArrowLeft") walkStep("prev");
-    else if (k === "ArrowDown") walkStep("nmis");
-    else if (k === "ArrowUp") walkStep("pmis");
-    else if (enter) { if (!$("#w-better").hidden) { W.better = !W.better; renderWalk(); } }
-    else if (back) { view = "review"; render(); }
-    else used = false;
+// ======================================================================
+// HISTORY: OGS-potten + offline potten met review; ANALYSE ALL bovenaan
+class HistoryScene {
+  constructor(sel = 0) { this.menu = true; this.sel = sel; this.H = null; this.fresh = true; this.more = false; }
+  every() { const a = this.H && this.H.all; return a && a.busy ? 1500 : 8000; }
+  async load() {
+    if (this.more) { await api("/api/history/more", {}); this.more = false; }
+    const r = await api("/api/history" + (this.fresh ? "?fresh=1" : ""));
+    if (r.ok) { this.H = r.data; this.fresh = false; }
+    await loadState();
   }
-  if (used) ev.preventDefault();
-});
+  draw() {
+    if (!this.H) return page("HISTORY", "", "", { data: true });
+    const rows = this.H.rows, all = this.H.all;
+    const allVal = all.busy ? `${all.togo} to go${all.p != null ? " " + bar(all.p) : ""}`
+      : this.H.offline ? "needs wifi" : all.todo ? `${all.todo} new` : "all done";
+    let body = `<div class="list wide">` + row(0, this.sel, "ANALYSE ALL", allVal);
+    rows.forEach((g, j) => {
+      const n = g.size;
+      let val;
+      if (g.status === "done") val = prefs.pct && g.acc != null ? `${Math.round(g.acc)}%` : g.lpm != null ? `${g.lpm.toFixed(1)}/mv` : "ok";
+      else if (g.status === "analysing") val = bar(g.p);
+      else val = clip(g.status || g.result, 9);
+      body += row(j + 1, this.sel, `<span class="${g.won ? "grn" : "acc"}">${g.won ? "won " : "lost"}</span> ${clip(g.opp, narrow() ? 7 : 11)}`, val,
+        { size: (n ? `${n}x${n}` : "?") + (g.src === "ogs" ? "" : "*"), valCls: g.status === "done" ? "" : "dim" });
+    });
+    if (this.H.more) body += `<div class="row box" data-b="more"><span class="lab dim">more...</span></div>`;
+    page("HISTORY", "", body + `</div>`, { data: true });
+    scrollSel();
+  }
+  status() { return this.H && this.H.offline ? `<span class="acc">no wifi</span>` : "* offline"; }
+  foot() { return `{A} review  {START} stats  {X} ${prefs.pct ? "pts" : "%"}  {B} back`; }
+  hover(i) { this.sel = i; draw(); }
+  pick(i) { this.sel = i; this.key("A"); }
+  button(b) { if (b === "more") { this.more = true; tick(); } }
+  async key(k) {
+    if (!this.H) { if (k === "B") go(new GamesScene()); return; }
+    const N = this.H.rows.length;
+    if (k === "d") {
+      this.sel = Math.min(N, this.sel + 1);
+      if (this.sel >= N - 2 && this.H.more && !this.more) { this.more = true; tick(); }
+    } else if (k === "u") this.sel = Math.max(0, this.sel - 1);
+    else if (k === "X") { prefs.pct = !prefs.pct; savePrefs(); }
+    else if (k === "START") return go(new StatsScene(() => go(new HistoryScene(this.sel))));
+    else if (k === "B") return go(new GamesScene());
+    else if (k === "A") {
+      if (this.sel === 0) { await api("/api/analyse", { all: true }); return tick(); }
+      const g = this.H.rows[this.sel - 1], sel = this.sel;
+      return go(new ReviewScene(g.key, () => go(new HistoryScene(sel))));
+    }
+    draw();
+  }
+}
 
-window.addEventListener("resize", () => { if (S) render(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+// ======================================================================
+// STATS: accuracy per pot, per fase, fouten per pot, meest gemaakte fouttypes
+const SRCS = [["", "all"], ["ogs", "ogs"], ["off", "offline"]];
+class StatsScene {
+  constructor(back) { this.back = back; this.D = null; }
+  async load() {
+    const r = await api(`/api/stats?size=${prefs.size}&src=${prefs.src}`);
+    if (r.ok) this.D = r.data;
+  }
+  draw() {
+    const sub = sizeSel(prefs.size, (SRCS.find((s) => s[0] === prefs.src) || SRCS[0])[1]), D = this.D;
+    if (!D) return page("STATS", sub, "", { data: true });
+    const G = D.games.slice().reverse();          // oud -> nieuw
+    if (!G.length) return page("STATS", sub, `<div class="st"><div class="box pane dim">no reviewed games</div></div>`, { data: true });
+    const avg = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
+    const accs = G.map((g) => g.acc).filter((v) => v != null);
+    let body = `<div class="st"><div class="box pane"><div class="hd"><span>ACCURACY</span><span class="dim">&nbsp;last ${G.length}</span></div><div id="trend"></div>` +
+      `<div class="kv"><span class="dim">avg 5</span><span>${accs.length ? Math.round(avg(accs.slice(-5))) + "%" : "-"}</span></div></div>`;
+    const last5 = G.slice(-5), prev5 = G.slice(-10, -5);
+    body += `<div class="two"><div class="box pane"><div>BY PHASE</div>` + PHASES.map(([ph, lab]) => {
+      const a = avg(last5.map((g) => g.phase_acc[ph]).filter((v) => v != null)), b = avg(prev5.map((g) => g.phase_acc[ph]).filter((v) => v != null));
+      const d = a != null && b != null ? Math.round(a - b) : null;
+      return `<div class="kv"><span>${lab.slice(0, 3).toLowerCase()}</span><span>${a == null ? "-" : Math.round(a) + "%"}` +
+        `${d == null ? "" : ` <span class="${d >= 0 ? "grn" : "acc"}">${d >= 0 ? "+" : ""}${d}</span>`}</span></div>`;
+    }).join("") + `</div>`;
+    body += `<div class="box pane"><div>PER GAME</div>` + ["blunder", "mistake", "inacc"].map((k) => {
+      const v = avg(G.slice(-10).map((g) => g.me[k] || 0));
+      return `<div class="kv"><span style="color:${css(CLS_COL[k])}">${k.slice(0, 7)}</span><span>${v == null ? "-" : v.toFixed(1)}</span></div>`;
+    }).join("") + `</div></div>`;
+    const types = {};
+    for (const g of G) for (const k of ["blunder", "mistake"]) for (const [c, v] of Object.entries(g.types[k] || {})) types[c] = (types[c] || 0) + v;
+    const top = Object.entries(types).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    body += `<div class="box pane"><div>MOST COMMON</div>` + (top.length ? top.map(([c, v]) =>
+      `<div class="kv"><span>${esc((D.cats[c] || [c])[0])}</span><span class="dim">x${v}</span></div>`).join("") : `<div class="dim">no mistakes</div>`) + `</div></div>`;
+    page("STATS", sub, body, { data: true });
+    const el = document.getElementById("trend"), cv = mkCanvas(16, 16);
+    el.appendChild(cv);
+    sizeCanvas(cv, el.clientWidth, 48 * U(), Math.max(1, Math.round((window.devicePixelRatio || 1) * 1.5)));
+    drawTrend(cv, G);
+  }
+  foot() { return "{l}{r} size  {X} source  {B} back"; }
+  key(k) {
+    if (k === "l" || k === "r") { setSize(k === "l" ? -1 : 1, this.D ? this.D.sizes : [9, 13]); this.D = null; draw(); tick(); }
+    else if (k === "X") { const i = SRCS.findIndex((s) => s[0] === prefs.src); prefs.src = SRCS[(i + 1) % SRCS.length][0]; savePrefs(); this.D = null; draw(); tick(); }
+    else if (k === "B") this.back();
+  }
+}
+function drawTrend(cv, G) {
+  const ctx = cv.getContext("2d"), W = cv.width, Hh = cv.height, pad = 4;
+  px(ctx, PAL.box, 0, 0, W, Hh);
+  const Y = (v) => Hh - pad - Math.round(v / 100 * (Hh - 2 * pad));
+  for (const v of [25, 50, 75]) for (let x = 0; x < W; x += 4) px(ctx, PAL.white_sh, x, Y(v));
+  const X = (i) => (G.length < 2 ? W >> 1 : pad + Math.round(i * (W - 2 * pad) / (G.length - 1)));
+  const pts = [];
+  G.forEach((g, i) => {
+    if (g.acc == null) return;
+    const w = G.slice(Math.max(0, i - 4), i + 1).map((h) => h.acc).filter((v) => v != null);
+    pts.push([X(i), Y(w.reduce((s, v) => s + v, 0) / w.length)]);
+  });
+  for (let i = 1; i < pts.length; i++) line(ctx, PAL.text, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+  G.forEach((g, i) => { if (g.acc != null) px(ctx, g.won ? PAL.green : PAL.accent, X(i) - 2, Y(g.acc) - 2, 5, 5); });
+}
 
-refresh().then(() => { if (view === "home") preload(); });
+// ---------- start ----------
+(async () => {
+  try { await document.fonts.load('8px "P2"'); } catch (e) { /* tekent dan met het reservefont */ }
+  await loadState();
+  go(S && S.game && S.game.phase !== "finished" ? new GameScene() : new TitleScene());
+})();

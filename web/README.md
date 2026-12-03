@@ -1,24 +1,25 @@
 # flipgo (web)
 
-**Wat:** FlipGo's offline spel in de browser: de bergenladder (KataGo humanlike-net + b6-scheidsrechter, GNU Go), passen/opgeven/tellen, CONTINUE en de review met WALK. Eén speler, één pot tegelijk. Desktop: muis of toetsen zoals FlipGo (pijltjes, Enter, Backspace, R, P). Telefoon: tik = voorbeeldsteen, nog een keer tikken of PLAY = zet, slepen schuift de steen.
+**Wat:** FlipGo in de browser, met dezelfde schermen als op de Flip: titel, YOUR GAMES (OGS-potten en uitdagingen), NEW GAME (daily/live zoeken, de bloemen-bots, offline), de bergenladder offline (KataGo humanlike-net + b6-scheidsrechter, GNU Go), HISTORY met ANALYSE ALL, STATS en de review (samenvatting + WALK, opgezet zoals de review van chess.com). Eén speler, één OGS-account (dat van de server). Desktop: muis of toetsen (pijltjes, Enter = A, Backspace = B, R = X, Y, S = START). Telefoon: tikken; op het bord tik = voorbeeldsteen, nog een keer tikken of PLAY = zet.
 **Code:** deze map; de rekenlogica is die van FlipGo (`goban`, `gtp`, `judge`, `review`, `analyse` in de repo-root), alleen het tekenen gebeurt in `web/static/`. Zie "Targets" in de README in de root.
 **Waar:** de server Basilius, stack `flipgo`, alleen via de tailnet: `http://<tailnet-IP van de server>:8080`. De naam `basilius` werkt alleen op apparaten waar Tailscale DNS aanstaat (`tailscale set --accept-dns=true`, op iOS standaard aan).
-**Versie:** de image-tag `<datum>-<sha>`, onderaan het menu en in `/health`.
+**Versie:** de image-tag `<datum>-<sha>`, op het titelscherm en in `/health`.
 **Deploy-venster:** altijd (één gebruiker, geen afhankelijken); de bouw liever niet tijdens een zware job van een andere stack.
 
 ## Zuinig met de machine
 
 - Container: `cpus: 2`, `cpu_shares: 256` (bij drukte krijgt de rest voorrang), `mem_limit: 2g`.
 - KataGo: 1 thread voor de bot, 1 voor de scheidsrechter; de review na de pot loopt via dezelfde scheidsrechter.
-- Na `IDLE_MINUTES` (20) zonder verkeer gaan de engines uit; de browser pollt alleen zolang de bot denkt of de review loopt. De volgende zet start ze weer.
+- Na `IDLE_MINUTES` (20) zonder verkeer gaan de engines uit. De browser pollt `/api/state`, maar dat telt niet als activiteit: alleen acties en het bekijken van een review houden de engines warm. De volgende zet start ze weer.
+- OGS: een pot wordt alleen ververst zolang de browser hem de laatste 2 minuten opvroeg (live 3 s, daily 30 s); na een eigen zet wacht één socket op de zet van de ander. Analyses van OGS-potten (ANALYSE ALL) draaien met 1 thread en stoppen zodra er offline gespeeld wordt.
 - De bouw van KataGo draait met `nice -n 19` en 3 jobs.
 
 ## Paden op de server
 
 - Checkout: `/srv/flipgo` (`master` van GitHub); compose: `/srv/flipgo/web/compose.yml`.
-- State: `/var/lib/basilius/flipgo/conf` (stand `offline.json`, reviews), eigenaar 1000.
+- State: `/var/lib/basilius/flipgo/conf` (stand `offline.json`, reviews, `ogs/`), eigenaar 1000.
 - Netten: `/var/lib/basilius/flipgo/nets` (`b18c384nbt-humanv0.bin.gz`, `b6c96.bin.gz`), read-only gemount.
-- Geen secrets.
+- Secret: het OGS-token `/var/lib/basilius/flipgo/conf/ogs/token.json` (600, eigenaar 1000). Het staat in de state-map en niet in `/etc/basilius` omdat OGS het token bij elke vernieuwing vervangt (de app moet het kunnen schrijven). Eigen login van de server; nooit het token van de Mac kopiëren, anders maakt de eerste vernieuwing het andere ongeldig. Opnieuw inloggen: lokaal `python -c "import ogs; ogs.login()"` met `HOME` naar een lege map, en het bestand daarna hierheen zetten.
 
 ## Bijwerken
 

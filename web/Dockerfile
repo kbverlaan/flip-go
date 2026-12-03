@@ -16,7 +16,7 @@ RUN cd /katago/cpp \
 FROM python:3.12.10-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends libzip4 gnugo \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir --root-user-action=ignore requests==2.32.3 \
+    && pip install --no-cache-dir --root-user-action=ignore requests==2.32.3 websocket-client==1.9.2 \
     && useradd -r -u 1000 -s /usr/sbin/nologin go
 COPY --from=katago /katago/cpp/katago /app/engines/katago
 COPY web/katago-cfg/ /app/engines/
@@ -31,7 +31,7 @@ COPY assets/ /app/assets/
 COPY web/ /app/web/
 USER go
 WORKDIR /app
-# versie = image-tag (<datum>-<sha>); staat onderaan het menu en in /health
+# versie = image-tag (<datum>-<sha>); staat op het titelscherm en in /health
 ARG VERSION=dev
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8080 IDLE_MINUTES=20 FLIPGO_VERSION=$VERSION
 EXPOSE 8080
