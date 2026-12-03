@@ -162,9 +162,29 @@ function row(i, sel, lab, val = "", o = {}) {
     (val !== "" ? `<span class="val ${o.valCls || ""}">${val}</span>` : "") + `</div>`;
 }
 function page(title, sub, body, o = {}) {
-  app.className = o.data ? "data" : "";
+  app.className = o.data ? "data" : o.center ? "center" : "";
   app.innerHTML = `<div class="title${o.big ? " big" : ""}">${title}</div>` +
     (sub ? `<div class="sub ${o.subCls || ""}">${sub}</div>` : "") + body;
+  fitText(app);
+}
+// Tekst in een regel die niet past: inkorten op hele letters met een punt, nooit half afgeknipt.
+function fitText(root) {
+  for (const el of root.querySelectorAll(".row .lab")) {
+    if (el.children.length || el.scrollWidth <= el.clientWidth) continue;
+    const full = el.textContent;
+    for (let n = full.length; el.scrollWidth > el.clientWidth && n > 3;) el.textContent = full.slice(0, --n) + ".";
+  }
+}
+// Telefoon: veeg over het bord om te bladeren (naar links = volgende zet).
+function swipe(el, fn) {
+  let x0 = null;
+  el.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    x0 = null;
+    if (Math.abs(dx) > 30) fn(dx);
+  });
 }
 const sizeSel = (n, rest) => `<span class="k" data-k="l">${ar("l")}</span> ${n}x${n} <span class="k" data-k="r">${ar("r")}</span> ${rest}`;
 function scrollSel() { const el = app.querySelector(".sel"); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" }); }
@@ -400,7 +420,7 @@ function setSize(d, sizes) {
 // TITLE
 class TitleScene {
   draw() {
-    page("FLIP GO", "an OGS client", `<div id="tb" class="tboard" data-k="START"></div><div class="press blink" data-k="START">${TOUCH ? "TAP TO START" : "PRESS ENTER"}</div>`, { big: true });
+    page("FLIP GO", "an OGS client", `<div id="tb" class="tboard" data-k="START"></div><div class="press blink" data-k="START">${TOUCH ? "TAP TO START" : "PRESS ENTER"}</div>`, { big: true, center: true });
     const cv = mkCanvas(1, 1, "board"), b = Array.from({ length: 9 }, () => Array(9).fill(0));
     for (const [x, y, c] of [[2, 2, 1], [6, 2, 2], [4, 4, 1], [2, 6, 2], [6, 6, 1]]) b[y][x] = c;
     document.getElementById("tb").appendChild(cv);
@@ -449,7 +469,7 @@ class GamesScene {
         `stop seeking? <span class="yn" data-k="A">${kb("A", "yes")}</span> <span class="yn" data-k="B">${kb("B", "no")}</span>`, "", { labCls: "acc" });
       else body += row(i, this.sel, "seeking", esc(d.speed), { labCls: "dim", size: sz });
     });
-    body += `</div><div class="btns">` +
+    body += `</div><div class="btns dock">` +
       ["NEW GAME", "HISTORY"].map((l, f) => `<div class="row box${this.sel === rows.length && this.fsel === f ? " sel" : ""}" data-b="${f}">${l}</div>`).join("") +
       `</div>`;
     page("YOUR GAMES", this.G && this.G.me ? esc(this.G.me) : "", body);
@@ -866,6 +886,7 @@ class ReviewScene {
     fitBoard(cv, narrow() ? Math.min(window.innerWidth - 24 * u, window.innerHeight * 0.6)
       : Math.min(window.innerHeight - 72 * u, window.innerWidth - 230 * u));
     this.drawBoard(cv);
+    if (this.walk) { cv.style.touchAction = "pan-y"; swipe(cv, (dx) => this.key(dx < 0 ? "r" : "l")); }
     const ev = document.getElementById("ev");
     ev.style.height = cv.style.height;
     this.drawEval(ev);
@@ -879,6 +900,7 @@ class ReviewScene {
         const rc = g.getBoundingClientRect(), L = (R.leads || []).length;
         if (L < 2) return;
         const i = Math.round((e.clientX - rc.left) / rc.width * (L - 1));
+        if (!this.walk) window.scrollTo(0, 0);
         this.walk = true; this.better = false;
         this.t = Math.max(this.H, Math.min(this.T - 1, this.H + i - 1));
         draw();
@@ -967,7 +989,7 @@ class ReviewScene {
   key(k) {
     if (!this.R) { if (k === "B") this.back(); return; }
     if (!this.walk) {
-      if (k === "A" || k === "r") { this.walk = true; this.t = this.H; this.better = false; draw(); }
+      if (k === "A" || k === "r") { this.walk = true; this.t = this.H; this.better = false; window.scrollTo(0, 0); draw(); }
       else if (k === "B") this.back();
       return;
     }
@@ -979,7 +1001,7 @@ class ReviewScene {
     else if (k === "d") { const nx = bad.filter((u) => u > t); this.t = nx.length ? nx[0] : (bad[0] ?? t); }
     else if (k === "u") { const pv = bad.filter((u) => u < t); this.t = pv.length ? pv[pv.length - 1] : (bad[bad.length - 1] ?? t); }
     else if (k === "A") { const row = this.rows[t]; if (row && row.answer) this.better = !this.better; return draw(); }
-    else if (k === "B") { this.walk = false; return draw(); }
+    else if (k === "B") { this.walk = false; window.scrollTo(0, 0); return draw(); }
     else return;
     this.better = false;
     draw();

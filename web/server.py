@@ -47,6 +47,7 @@ STATIC = {        # pad -> (bestand, type); alleen deze worden geserveerd
     "/stone.wav": (os.path.join(paths.ASSETS, "stone.wav"), "audio/wav"),
     "/font.ttf": (os.path.join(paths.ASSETS, "PressStart2P.ttf"), "font/ttf"),
     "/icon.png": (os.path.join(paths.ASSETS, "icon.png"), "image/png"),
+    "/manifest.webmanifest": (os.path.join(WEB, "static", "manifest.webmanifest"), "application/manifest+json"),
 }
 
 cur = None                    # lopende pot (G.Game of O.OnlineGame) of None

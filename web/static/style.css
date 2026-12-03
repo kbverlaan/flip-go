@@ -159,6 +159,7 @@ canvas, img.px { image-rendering: pixelated; image-rendering: crisp-edges; displ
   .rv { flex-direction: column; align-items: center; }
   .rv-panel { width: min(100%, calc(304 * var(--u))); }
   .rv-panel .nav { order: -1; }                    /* telefoon: bladeren direct onder het bord */
+  .rv-panel .startbtn { order: -1; }               /* en START REVIEW zonder scrollen */
 }
 
 /* stats */
@@ -179,3 +180,26 @@ canvas, img.px { image-rendering: pixelated; image-rendering: crisp-edges; displ
 #pop [data-k] { cursor: pointer; }
 .touch #pop [data-k] { min-height: 44px; display: inline-flex; align-items: center; padding: 0 calc(8 * var(--u));
                        box-shadow: inset 0 0 0 var(--u) var(--box-dk); }
+
+/* titelscherm: bord en 'tap to start' in het midden, zoals op de Flip */
+#app.center { justify-content: center; }
+
+/* YOUR GAMES: NEW GAME en HISTORY onderaan, zoals op de Flip; bij een lange lijst blijven ze staan */
+.btns.dock { margin-top: auto; padding-top: calc(12 * var(--u)); position: sticky;
+             bottom: calc(30 * var(--u) + env(safe-area-inset-bottom)); background: var(--screen);
+             box-shadow: 0 calc(30 * var(--u)) 0 var(--screen); }      /* dekt de strook tot de onderbalk */
+
+/* telefoon: alles wat je aantikt is minstens 44 px hoog (stijlgids) */
+.touch #app { padding-bottom: calc(44px + 18 * var(--u) + env(safe-area-inset-bottom)); }
+.touch .btns.dock { bottom: calc(44px + 18 * var(--u) + env(safe-area-inset-bottom)); }
+.touch .row { height: 44px; }
+.touch .row:has(.yn) { height: 56px; }
+.touch .row .yn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 calc(6 * var(--u)); }
+.touch .sub .k { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+                 vertical-align: middle; box-shadow: inset 0 0 0 var(--u) var(--box-dk); }
+.touch .press { min-height: 44px; display: flex; align-items: center; }
+.touch .startbtn, .touch .tools > div, .touch .nav > div { height: 44px; }
+.touch .menu > div { min-height: 44px; display: flex; align-items: center; }
+.touch .pane [data-k] { min-height: 44px; align-self: stretch; display: flex; align-items: center; justify-content: center;
+                        box-shadow: inset 0 0 0 var(--u) var(--box-dk); }
+.touch .moves .m { min-height: 44px; display: flex; align-items: center; }
