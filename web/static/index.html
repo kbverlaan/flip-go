@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#18201c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Go">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<title>Go</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="offline" class="offline" hidden>no connection</div>
+
+<section id="home" class="screen" hidden>
+  <div class="box menu">
+    <h1>OFFLINE</h1>
+    <div class="setup">
+      <button id="size-prev" class="arrow" aria-label="Smaller board">&lsaquo;</button>
+      <span id="size-label" class="size"></span>
+      <button id="size-next" class="arrow" aria-label="Larger board">&rsaquo;</button>
+      <button id="hcap" class="chip"></button>
+    </div>
+    <ul id="rows" class="rows"></ul>
+    <div class="foot">
+      <span class="keys">&uarr;&darr; choose &nbsp; &larr;&rarr; size &nbsp; R stones &nbsp; &#9166; play</span>
+      <span id="home-status" class="status"></span>
+    </div>
+  </div>
+</section>
+
+<section id="play" class="screen game" hidden>
+  <div class="board-wrap"><canvas id="board"></canvas></div>
+  <aside class="side">
+    <div class="plates">
+      <div class="plate" id="plate-1"><span class="turn">&#9654;</span><span class="st b"></span><span class="name"></span><span class="caps"></span></div>
+      <div class="plate" id="plate-2"><span class="turn">&#9654;</span><span class="st w"></span><span class="name"></span><span class="caps"></span></div>
+    </div>
+    <div class="box info">
+      <div id="msg" class="msg"></div>
+      <div id="sub" class="sub"></div>
+      <div id="bar" class="bar" hidden><i></i></div>
+      <div id="meta" class="meta"></div>
+    </div>
+    <div id="actions" class="actions"></div>
+    <div class="foot keys">&larr;&uarr;&darr;&rarr; cursor &nbsp; &#9166; play &nbsp; P pass &nbsp; &#9003; back</div>
+  </aside>
+</section>
+
+<section id="review" class="screen" hidden>
+  <div class="review">
+    <div class="box">
+      <h1>REVIEW</h1>
+      <div id="rv-sub" class="sub"></div>
+      <div class="lbl graph-head"><span>SCORE (pts)</span><span>up = you ahead</span></div>
+      <canvas id="graph" class="graph"></canvas>
+    </div>
+    <div class="grid2">
+      <div class="box" id="rv-moves"></div>
+      <div class="box" id="rv-stats"></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="rv-walk">WALK</button>
+      <button class="btn" id="rv-back">BACK</button>
+    </div>
+    <div class="foot keys">&#9166; walk &nbsp; &#9003; back</div>
+  </div>
+</section>
+
+<section id="walk" class="screen game" hidden>
+  <div class="board-wrap"><canvas id="wboard"></canvas></div>
+  <aside class="side">
+    <div class="box" id="w-move"></div>
+    <div class="box" id="w-cls"></div>
+    <div class="box" id="w-cat"></div>
+    <div class="actions" id="w-actions">
+      <button class="btn half" id="w-prev" aria-label="Previous move">&lsaquo;</button>
+      <button class="btn half" id="w-next" aria-label="Next move">&rsaquo;</button>
+      <button class="btn half" id="w-pmis">&uarr; MISTAKE</button>
+      <button class="btn half" id="w-nmis">&darr; MISTAKE</button>
+      <button class="btn full" id="w-better">BETTER</button>
+      <button class="btn full" id="w-back">BACK</button>
+    </div>
+    <div class="foot keys">&larr;&rarr; move &nbsp; &uarr;&darr; mistake &nbsp; &#9166; better &nbsp; &#9003; back</div>
+  </aside>
+</section>
+
+<script src="/app.js"></script>
+</body>
+</html>

@@ -19,6 +19,26 @@ with pygame.
 - **Review.** Finished games, online and offline, can be analysed on the device: score
   graph, a class per move (best to blunder), accuracy and mistake types, with a
   move-by-move walkthrough. A stats screen shows trends over recent games.
+- **Web version.** The offline game and its review also run as a small web app on a
+  server, playable in a desktop or phone browser (`web/`).
+
+## Targets
+
+The same code runs in three places. The shared modules (`goban`, `gtp`, `judge`,
+`review`, `analyse`, `paths`, `ogs`) are used everywhere; the rest belongs to one target.
+
+| Target | Code | How it updates | Version shown |
+|---|---|---|---|
+| Flip (handheld) | `main.py`, `retro.py`, `update.py` + shared modules; launcher in `flip/` | automatically: `update.py` downloads the files in its `FILES` list from the latest `master` at every start | `v <sha>` on the title screen |
+| Mac (desktop app) | same as the Flip | same as the Flip: its launcher also runs `update.py` | `v <sha>` on the title screen |
+| Server (web) | `web/` + shared modules, in a Docker image | by hand: pull, build, deploy (`web/README.md`) | `v <date>-<sha>` at the bottom of the menu |
+
+A push to `master` reaches the Flip and the Mac at their next start, and the server
+only when it is redeployed. Files under `web/` and `flip/` are never sent by
+`update.py`. Engines, networks and assets are installed by hand on every target.
+
+Commit messages start with the part they touch: `core:` shared modules (all targets),
+`app:` the pygame app (Flip and Mac), `flip:` the device setup, `web:` the server version.
 
 ## How it works
 

@@ -1,0 +1,9 @@
+*
+!*.py
+!assets/
+!web/
+web/Dockerfile*
+web/compose.yml
+web/README.md
+web/.env
+**/__pycache__

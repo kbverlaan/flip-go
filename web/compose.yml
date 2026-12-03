@@ -1,0 +1,36 @@
+# flipgo: FlipGo offline (bots, scheidsrechter, review) als webapp. Alleen via de tailnet, poort 8080.
+# Zuinig: max 2 cores, lage cpu_shares (bij drukte gaat de rest van de box voor), KataGo met 1 thread
+# per engine, engines uit na IDLE_MINUTES zonder verkeer. State = conf/ (stand, reviews); netten = nets/.
+name: flipgo
+x-hardened: &hardened
+  restart: unless-stopped
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+
+services:
+  app:
+    <<: *hardened
+    image: basilius/flipgo:${IMAGE_TAG:?}
+    user: "1000:1000"
+    environment:
+      IDLE_MINUTES: "20"
+    volumes:
+      - /var/lib/basilius/flipgo/conf:/app/conf
+      - /var/lib/basilius/flipgo/nets:/app/nets:ro
+    ports:
+      - "${TAILNET_IP:?}:8080:8080"
+    networks: [flipgo]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 2g
+    cpus: 2
+    cpu_shares: 256
+    pids_limit: 256
+
+networks:
+  flipgo: {}
