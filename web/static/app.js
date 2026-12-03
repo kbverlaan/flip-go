@@ -78,6 +78,12 @@ const KEYMAP = {
   Backspace: "B", Escape: "B", z: "B", Z: "B", r: "X", R: "X", y: "Y", Y: "Y", s: "START", S: "START",
   Home: "home", End: "end",
 };
+// Wat er op het scherm staat volgt het apparaat: op een pc de echte toets, op een telefoon geen
+// toetsnaam (tikken op het woord of op het ding zelf).
+const TOUCH = matchMedia("(hover: none) and (pointer: coarse)").matches;
+document.documentElement.classList.toggle("touch", TOUCH);
+const KEYNAME = { A: "ENTER", B: "ESC", X: "R", Y: "Y", START: "S" };
+const kb = (k, label) => (TOUCH ? label : `${KEYNAME[k]} ${label}`);   // knoplabel in een kader
 document.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const k = KEYMAP[ev.key];
@@ -113,10 +119,16 @@ function sound() { try { stoneSound.currentTime = 0; stoneSound.play().catch(() 
 // ---------- bouwstenen (retro.py) ----------
 const ar = (d) => `<span class="ar ${d}"></span>`;
 // '{A} review  {l}{r} size' (twee spaties ertussen) -> knopjes; elke toets is aanklikbaar (data-k)
+// Telefoon: A-acties en pijltjes hebben al een eigen tikbaar ding op het scherm (regel, knop,
+// pijltje naast de maat), dus die vallen weg; de rest wordt een woordknop zonder toetsnaam.
 function hints(s) {
   return s.split(/\s{2,}/).filter(Boolean).map((part) => {
     const keys = [], label = part.replace(/\{(A|B|X|Y|START|l|r|u|d)\}/g, (m, k) => { keys.push(k); return ""; }).trim();
-    const ks = keys.map((k) => `<span class="k" data-k="${k}">${"lrud".includes(k) ? ar(k) : k}</span>`).join("");
+    if (TOUCH) {
+      if (keys[0] === "A" || "lrud".includes(keys[0])) return "";
+      return `<button class="hint" data-k="${keys[0]}"><span>${esc(label)}</span></button>`;
+    }
+    const ks = keys.map((k) => `<span class="k" data-k="${k}">${"lrud".includes(k) ? ar(k) : KEYNAME[k]}</span>`).join("");
     return `<button class="hint" data-k="${keys[0]}">${ks}<span>${esc(label)}</span></button>`;
   }).join("");
 }
@@ -381,7 +393,7 @@ function setSize(d, sizes) {
 // TITLE
 class TitleScene {
   draw() {
-    page("FLIP GO", "an OGS client", `<div id="tb" class="tboard" data-k="START"></div><div class="press blink" data-k="START">PRESS START</div>`, { big: true });
+    page("FLIP GO", "an OGS client", `<div id="tb" class="tboard" data-k="START"></div><div class="press blink" data-k="START">${TOUCH ? "TAP TO START" : "PRESS ENTER"}</div>`, { big: true });
     const cv = mkCanvas(1, 1, "board"), b = Array.from({ length: 9 }, () => Array(9).fill(0));
     for (const [x, y, c] of [[2, 2, 1], [6, 2, 2], [4, 4, 1], [2, 6, 2], [6, 6, 1]]) b[y][x] = c;
     document.getElementById("tb").appendChild(cv);
@@ -650,19 +662,19 @@ class GameScene {
   }
   midHtml(g) {
     const box = (inner, cls = "pane c") => `<div class="box ${cls}">${inner}</div>`;
-    if (this.ask) return box(`<div>${this.ask}?</div><div data-k="A">A yes</div><div class="dim" data-k="B">B no</div>`);
+    if (this.ask) return box(`<div>${this.ask}?</div><div data-k="A">${kb("A", "yes")}</div><div class="dim" data-k="B">${kb("B", "no")}</div>`);
     if (this.menuSel !== null) return box(MENU.map((it, i) => `<div class="${i === this.menuSel ? "sel" : ""}" data-i="${i}">${it}</div>`).join(""), "menu");
     if (this.info) return box(`<div>${esc(g.speed || "offline")}</div><div class="dim">${clip(g.rules, 10)}</div>` +
-      `<div>komi ${g.komi}</div><div>move ${g.moves}</div><div class="dim" data-k="B">B close</div>`, "pane");
+      `<div>komi ${g.komi}</div><div>move ${g.moves}</div><div class="dim" data-k="B">${kb("B", "close")}</div>`, "pane");
     if (g.phase === "finished" && g.result) {
       const won = g.result.winner === g.human, rv = g.review;
-      let tail = `<div class="dim" data-k="B">B games</div>`;
+      let tail = `<div class="dim" data-k="B">${kb("B", "games")}</div>`;
       if (rv && rv.state === "analysing") tail = `<div class="dim">analysing</div><div>${bar(rv.p)}</div>`;
-      else if (rv && rv.state === "done") tail = `<div class="dim" data-k="A">A review</div>`;
+      else if (rv && rv.state === "done") tail = `<div class="dim" data-k="A">${kb("A", "review")}</div>`;
       else if (rv && rv.error) tail = `<div class="dim">${esc(rv.error)}</div>` + tail;
       return box(`<div>${won ? "YOU WON" : "YOU LOST"}</div><div>${esc(g.result.how)}</div>${tail}`);
     }
-    if (g.phase === "stone removal" && !g.busy) return box(`<div>COUNTING</div><div data-k="A">A accept</div><div class="dim" data-k="B">B games</div>`);
+    if (g.phase === "stone removal" && !g.busy) return box(`<div>COUNTING</div><div data-k="A">${kb("A", "accept")}</div><div class="dim" data-k="B">${kb("B", "games")}</div>`);
     return "";
   }
   canPlay(p) { const g = S.game; return !!p && g.phase === "play" && g.my_turn && !g.busy && !this.optim && !g.board[p.y][p.x]; }

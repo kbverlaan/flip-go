@@ -83,6 +83,10 @@ canvas, img.px { image-rendering: pixelated; image-rendering: crisp-edges; displ
 .hint { display: inline-flex; gap: calc(4 * var(--u)); align-items: center; color: var(--text-dim); padding: calc(3 * var(--u)) 0; }
 .hint .k { color: var(--box); display: inline-flex; gap: var(--u); align-items: center; }
 #foot.notice, #foot.notice .hint, #foot.notice .hint .k { color: var(--accent); }
+/* telefoon: hints zijn woordknoppen, tikdoel >= 44 px */
+.touch #foot .hint { min-height: 44px; padding: 0 calc(6 * var(--u)); color: var(--box);
+  box-shadow: inset 0 0 0 var(--u) var(--box-dk); }
+.touch #foot.notice .hint { color: var(--accent); box-shadow: inset 0 0 0 var(--u) var(--accent); }
 #offline { position: fixed; top: 0; left: 0; right: 0; text-align: center; padding: calc(4 * var(--u));
            background: var(--accent); color: var(--box); z-index: 9; }
 
