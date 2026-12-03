@@ -11,6 +11,12 @@ const PAL = {
   text: [48, 56, 64], text_dim: [136, 144, 152], accent: [204, 64, 48], green: [88, 152, 72],
   olive: [120, 148, 56], orange: [224, 132, 40], yellow: [196, 164, 40],
   tint_good: [214, 232, 204], tint_bad: [240, 214, 206],
+  // bord: hout, nerf (nauwelijks anders dan de grond), rand, schaduw, coördinaten
+  grain: [[214, 170, 100], [229, 186, 114]], wood_hi: [234, 196, 128], wood_lo: [196, 150, 84],
+  shade: [186, 140, 76], coord: [150, 108, 54],
+  // stenen: tinten van donker naar licht (rand, banden, glimlicht)
+  stone1: [[14, 14, 18], [26, 26, 32], [36, 36, 44], [48, 48, 58], [62, 62, 74], [124, 124, 138]],
+  stone2: [[132, 130, 120], [196, 194, 184], [218, 216, 206], [234, 232, 224], [246, 245, 238], [255, 255, 252]],
 };
 const CLS_COL = { best: "green", good: "olive", inacc: "yellow", mistake: "orange", blunder: "accent" };
 const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -145,7 +151,7 @@ const sizeSel = (n, rest) => `<span class="k" data-k="l">${ar("l")}</span> ${n}x
 function scrollSel() { const el = app.querySelector(".sel"); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" }); }
 
 // ---------- pixel-graphics ----------
-// Het bord heeft zijn eigen, fijnere pixelraster (~400 pixels breed, zoals een groter scherm dan de
+// Het bord heeft zijn eigen, fijnere pixelraster (~480 pixels breed, zoals een groter scherm dan de
 // Flip): elke pixel is een geheel aantal schermpixels, dus scherp, maar met ruimte voor detail.
 function mkCanvas(w, h, cls = "") { const c = document.createElement("canvas"); c.width = w; c.height = h; c.className = cls; return c; }
 let ARTK = 3;                                     // schermpixels per bordpixel (laatst gebruikt)
@@ -159,7 +165,7 @@ function sizeCanvas(cv, cssW, cssH, k) {
 }
 function fitBoard(cv, cssMax) {
   const dpr = window.devicePixelRatio || 1;
-  ARTK = Math.max(1, Math.round(cssMax * dpr / 400));
+  ARTK = Math.max(1, Math.round(cssMax * dpr / 480));
   sizeCanvas(cv, cssMax, cssMax, ARTK);
 }
 function px(ctx, col, x, y, w = 1, h = 1) { ctx.fillStyle = rgb(col); ctx.fillRect(x, y, w, h); }
@@ -177,18 +183,13 @@ function line(ctx, col, x0, y0, x1, y1, t = 1) {      // Bresenham: lijnen van h
 function disk(ctx, col, X, Y, R) {
   for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (dx * dx + dy * dy <= R * R + R) px(ctx, col, X + dx, Y + dy);
 }
-// Stenen: belicht van linksboven, in een paar tinten met Bayer-dithering ertussen (pixel-art),
-// zwart met een glimlicht, wit met schaduw rechtsonder. Klein (plaatjes) zonder dithering.
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-const TONES = {
-  1: [[16, 16, 20], [30, 30, 36], [42, 42, 50], [58, 58, 68], [84, 84, 96], [138, 138, 150]],
-  2: [[120, 120, 114], [188, 188, 178], [214, 214, 206], [234, 234, 226], [246, 246, 240], [255, 255, 252]],
-};
+// Stenen: belicht van linksboven in schone tintbanden (geen dithering: rust), een donkere rand
+// zoals op de Flip, zwart met een glimlicht. Schaduw apart, zodat hij nooit over een buursteen valt.
 const SPR = {};
 function sprite(r, col) {
   const key = r + ":" + col;
   if (SPR[key]) return SPR[key];
-  const n = 2 * r + 1, cv = mkCanvas(n, n), ctx = cv.getContext("2d"), T = TONES[col], dither = r >= 7;
+  const n = 2 * r + 1, cv = mkCanvas(n, n), ctx = cv.getContext("2d"), T = PAL["stone" + col];
   const inside = (x, y) => x * x + y * y <= r * r + r;
   for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
     if (!inside(x, y)) continue;
@@ -197,13 +198,12 @@ function sprite(r, col) {
     if (rim) c = col === 1 ? T[0] : (x + y > 0 ? T[0] : T[1]);
     else {
       const nx = x / r, ny = y / r, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-      const v = -0.55 * nx - 0.55 * ny + 0.65 * nz;                 // licht van linksboven
-      const f = col === 1 ? Math.max(0, Math.min(1, (v - 0.2) / 0.8)) * 3 + 1 : Math.max(0, Math.min(1, (v + 0.3) / 1.1)) * 4 + 1;
-      const th = dither ? (BAYER[((y + r) % 4) * 4 + ((x + r) % 4)] + 0.5) / 16 - 0.5 : 0;
-      c = T[Math.max(1, Math.min(col === 1 ? 4 : 5, Math.floor(f + th + (dither ? 0 : 0.5))))];
-      if (col === 1) {                                                // glimlicht
-        const hx = x + 0.42 * r, hy = y + 0.42 * r;
-        if (hx * hx + hy * hy <= Math.max(1, (0.16 * r) ** 2)) c = T[5];
+      const v = Math.max(0, Math.min(1, (-0.5 * nx - 0.55 * ny + 0.67 * nz + 0.15) / 1.15));   // 0 = schaduwkant
+      c = T[1 + Math.min(3, Math.floor(v * v * 4))];               // vier banden, licht alleen bovenin
+      if (col === 2 && v > 0.78) c = T[5];
+      if (col === 1) {                                                // glimlicht: klein ovaaltje
+        const hx = (x + 0.4 * r) / (0.2 * r), hy = (y + 0.45 * r) / (0.13 * r);
+        if (hx * hx + hy * hy <= 1) c = T[5];
       }
     }
     px(ctx, c, x + r, y + r);
@@ -214,67 +214,75 @@ const SHADOW = {};
 function shadow(r) {                                 // slagschaduw op het hout
   if (SHADOW[r]) return SHADOW[r];
   const n = 2 * r + 1, cv = mkCanvas(n, n), ctx = cv.getContext("2d");
-  disk(ctx, [176, 134, 72], r, r, r);
+  disk(ctx, PAL.shade, r, r, r);
   return (SHADOW[r] = cv);
 }
 const STONE_URL = {};
 const stoneImg = (col) => `<img class="px" src="${STONE_URL[col] || (STONE_URL[col] = sprite(5, col).toDataURL())}" alt="">`;
 
-const TINY = {
-  0: "111 101 101 101 111", 1: "1 1 1 1 1", 2: "111 001 111 100 111", 3: "111 001 011 001 111",
-  4: "101 101 111 001 001", 5: "111 100 111 001 111", 6: "111 100 111 101 111", 7: "111 001 010 010 010",
-  8: "111 101 111 101 111", 9: "111 101 111 001 111", A: "010 101 111 101 101", B: "110 101 110 101 110",
-  C: "011 100 100 100 011", D: "110 101 101 101 110", E: "111 100 110 100 111", F: "111 100 110 100 100",
-  G: "011 100 101 101 011", H: "101 101 111 101 101", J: "001 001 001 101 010", K: "101 101 110 101 101",
-  L: "100 100 100 100 111", M: "101 111 111 101 101", N: "101 111 111 111 101", O: "010 101 101 101 010",
-  P: "110 101 110 100 100", Q: "010 101 101 111 011", R: "110 101 110 101 101", S: "011 100 010 001 110",
-  T: "111 010 010 010 010",
-};
-const tinyW = (s) => [...s].reduce((w, ch) => w + TINY[ch].split(" ")[0].length + 1, 0) - 1;
-function tiny(ctx, s, x, y, col, sc = 1) {          // 3x5-font (retro.TINY), sc = pixelgrootte
-  for (const ch of String(s)) {
-    const rows = TINY[ch].split(" ");
-    rows.forEach((r, j) => [...r].forEach((b, k) => { if (b === "1") px(ctx, col, x + k * sc, y + j * sc, sc, sc); }));
-    x += (rows[0].length + 1) * sc;
-  }
+// Tekst op het bord in het pixelfont van de app (P2, 8 px = één pixel per fontpixel), zonder
+// halftinten: wat de browser half tekent wordt heel of niets. Bijgesneden tot de letters zelf.
+const PT = {};
+function ptext(t, col) {
+  const key = t + "|" + col;
+  if (PT[key]) return PT[key];
+  const W = 8 * t.length + 4, H = 12, tmp = mkCanvas(W, H), x = tmp.getContext("2d");
+  x.font = "8px P2"; x.textBaseline = "top"; x.fillStyle = "#000"; x.fillText(t, 2, 2);
+  const d = x.getImageData(0, 0, W, H).data, on = (i, j) => d[(j * W + i) * 4 + 3] >= 128;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (on(i, j)) { x0 = Math.min(x0, i); x1 = Math.max(x1, i); y0 = Math.min(y0, j); y1 = Math.max(y1, j); }
+  const out = mkCanvas(Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1)), o = out.getContext("2d");
+  for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) if (on(i, j)) px(o, col, i - x0, j - y0);
+  return (PT[key] = out);
+}
+function drawText(ctx, t, cx, cy, col, sc = 1) {    // gecentreerd op (cx, cy), sc = pixelgrootte
+  const im = ptext(t, col), w = im.width * sc, h = im.height * sc;
+  ctx.drawImage(im, Math.round(cx - w / 2), Math.round(cy - h / 2), w, h);
 }
 
-// bord: L x L pixels; maten volgen uit L (zoals main.board_geom uit 212)
-function geomN(n, L) {
-  const c = Math.floor((L - 24) / (n - 1 + 0.92)), span = c * (n - 1);
-  return { c, span, o: Math.floor((L - span) / 2), r: Math.max(3, Math.floor(c * 0.46)), s: c >= 30 ? 2 : 1 };
+// bord: L x L pixels. Buiten de stenen een rand = coördinaten (7 hoog, schaal sc) plus lucht
+// aan beide kanten; sc groeit mee met het vak. plain = zonder coördinaten (titel).
+function geomN(n, L, plain) {
+  const fit = (pad) => Math.floor((L - 2 * pad) / (n - 1 + 0.94));
+  const c0 = fit(20), sc = Math.max(1, Math.round(c0 * 0.22 / 7)), gap = Math.max(3, Math.round(c0 * 0.1));
+  const pad = plain ? 6 : 7 * sc + 2 * gap, c = fit(pad), span = c * (n - 1);
+  return { c, span, sc, o: Math.floor((L - span) / 2), r: Math.max(3, Math.floor(c * 0.47)) };
 }
 const BG = {};
-function boardBG(n, L) {
-  const key = n + ":" + L;
+function boardBG(n, L, plain) {
+  const key = n + ":" + L + ":" + !!plain;
   if (BG[key]) return BG[key];
-  const cv = mkCanvas(L, L), ctx = cv.getContext("2d"), { c, span, o, r, s } = geomN(n, L);
+  const cv = mkCanvas(L, L), ctx = cv.getContext("2d"), { c, span, o, r, sc } = geomN(n, L, plain);
   px(ctx, PAL.wood, 0, 0, L, L);
-  let seed = 1234567;                                // houtnerf: vast patroon, elke keer hetzelfde
+  let seed = 1234567;                                // houtnerf: vast patroon, lang en zacht
   const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-  for (let y = 0; y < L; y++) {
-    const a = rnd();
-    if (a > 0.4) continue;
-    let x = Math.floor(rnd() * 30) - 15;
+  for (let y = 2; y < L - 2; y += 2 + Math.floor(rnd() * 4)) {
+    let x = Math.floor(rnd() * 60) - 30;
     while (x < L) {
-      const len = 10 + Math.floor(rnd() * 50);
-      px(ctx, a < 0.1 ? [204, 158, 88] : [213, 168, 97], x, y, len, 1);
-      x += len + 6 + Math.floor(rnd() * 40);
+      const len = 40 + Math.floor(rnd() * 140);
+      px(ctx, PAL.grain[rnd() < 0.5 ? 0 : 1], x, y, len, 1);
+      x += len + 20 + Math.floor(rnd() * 80);
     }
   }
-  px(ctx, [238, 202, 136], 1, 1, L - 2, 1); px(ctx, [238, 202, 136], 1, 1, 1, L - 2);       // rand: licht boven/links
-  px(ctx, [176, 132, 70], 1, L - 2, L - 2, 1); px(ctx, [176, 132, 70], L - 2, 1, 1, L - 2); // donker onder/rechts
-  px(ctx, PAL.line, 0, 0, L, 1); px(ctx, PAL.line, 0, L - 1, L, 1); px(ctx, PAL.line, 0, 0, 1, L); px(ctx, PAL.line, L - 1, 0, 1, L);
+  px(ctx, PAL.wood_hi, 2, 1, L - 4, 1); px(ctx, PAL.wood_hi, 1, 2, 1, L - 4);              // rand: licht boven/links
+  px(ctx, PAL.wood_lo, 2, L - 2, L - 4, 1); px(ctx, PAL.wood_lo, L - 2, 2, 1, L - 4);      // donker onder/rechts
+  px(ctx, PAL.line, 2, 0, L - 4, 1); px(ctx, PAL.line, 2, L - 1, L - 4, 1);                // omlijning met
+  px(ctx, PAL.line, 0, 2, 1, L - 4); px(ctx, PAL.line, L - 1, 2, 1, L - 4);                // afgesneden hoeken,
+  for (const [x, y] of [[1, 1], [L - 2, 1], [1, L - 2], [L - 2, L - 2]]) px(ctx, PAL.line, x, y);   // zoals de kaders
+  ctx.clearRect(0, 0, 1, 1); ctx.clearRect(L - 1, 0, 1, 1); ctx.clearRect(0, L - 1, 1, 1); ctx.clearRect(L - 1, L - 1, 1, 1);
+  ctx.clearRect(1, 0, 1, 1); ctx.clearRect(0, 1, 1, 1); ctx.clearRect(L - 2, 0, 1, 1); ctx.clearRect(L - 1, 1, 1, 1);
+  ctx.clearRect(0, L - 2, 1, 1); ctx.clearRect(1, L - 1, 1, 1); ctx.clearRect(L - 1, L - 2, 1, 1); ctx.clearRect(L - 2, L - 1, 1, 1);
   for (let i = 0; i < n; i++) { px(ctx, PAL.line, o, o + i * c, span + 1, 1); px(ctx, PAL.line, o + i * c, o, 1, span + 1); }
   const e = n < 13 ? 2 : 3;
   const hoshi = [[e, e], [e, n - 1 - e], [n - 1 - e, e], [n - 1 - e, n - 1 - e], [n >> 1, n >> 1]];
   if (n === 19) hoshi.push([3, 9], [15, 9], [9, 3], [9, 15]);
-  if ([9, 13, 19].includes(n)) for (const [hx, hy] of hoshi) disk(ctx, PAL.line, o + hx * c, o + hy * c, Math.max(1, Math.round(c / 14)));
-  const dim = [150, 108, 54];
-  for (let i = 0; i < n; i++) {
-    const num = String(n - i), ch = COLS[i];
-    tiny(ctx, num, Math.floor((o - r - tinyW(num) * s) / 2), o + i * c - Math.floor(5 * s / 2), dim, s);
-    tiny(ctx, ch, o + i * c - Math.floor(tinyW(ch) * s / 2), o + span + r + Math.floor((o - r - 5 * s) / 2), dim, s);
+  if ([9, 13, 19].includes(n)) for (const [hx, hy] of hoshi) disk(ctx, PAL.line, o + hx * c, o + hy * c, Math.max(1, Math.round(c / 16)));
+  if (!plain) {                                      // links en onder, midden tussen rand en stenen
+    const m = (o - r) / 2;
+    for (let i = 0; i < n; i++) {
+      drawText(ctx, String(n - i), m, o + i * c, PAL.coord, sc);
+      drawText(ctx, COLS[i], o + i * c, L - m, PAL.coord, sc);
+    }
   }
   return (BG[key] = cv);
 }
@@ -284,13 +292,14 @@ function ring(ctx, X, Y, R, col, t) {
     if (d <= R + 0.5 && d > R + 0.5 - t) px(ctx, col, X + dx, Y + dy);
   }
 }
-// o: {last:[x,y], marks:[{kind:'played'|'ring'|'num', p:[x,y], c, color, num}], cursor:{x,y,c,alpha,corners}}
+// o: {plain, last:[x,y], marks:[{kind:'played'|'ring'|'num', p:[x,y], c, color, num}], cursor:{x,y,c,alpha,corners}}
 function drawBoard(cv, n, board, o = {}) {
-  const L = cv.width, ctx = cv.getContext("2d"), { c, o: off, r } = geomN(n, L), P = (i) => off + i * c;
-  const sd = Math.max(1, Math.round(r / 7)), q = Math.max(3, Math.floor(r * 0.45)) | 1;
+  const L = cv.width, ctx = cv.getContext("2d"), { c, o: off, r } = geomN(n, L, o.plain), P = (i) => off + i * c;
+  const sd = Math.max(1, Math.round(r / 9)), q = Math.max(3, Math.floor(r * 0.3)) | 1;
   ctx.imageSmoothingEnabled = false;
   ctx.globalAlpha = 1;
-  ctx.drawImage(boardBG(n, L), 0, 0);
+  ctx.clearRect(0, 0, L, L);
+  ctx.drawImage(boardBG(n, L, o.plain), 0, 0);
   const stones = [];
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (board[y][x]) stones.push([x, y, board[y][x]]);
   for (const m of o.marks || []) if (m.p && (m.kind === "played" || m.kind === "num")) stones.push([m.p[0], m.p[1], m.c]);
@@ -299,17 +308,14 @@ function drawBoard(cv, n, board, o = {}) {
   const sq = (X, Y, col) => px(ctx, col, X - (q >> 1), Y - (q >> 1), q, q);
   if (o.last && board[o.last[1]] && board[o.last[1]][o.last[0]]) {
     const [x, y] = o.last;
-    sq(P(x), P(y), board[y][x] === 1 ? [214, 214, 206] : [70, 70, 80]);
+    sq(P(x), P(y), board[y][x] === 1 ? PAL.stone2[3] : PAL.stone1[3]);
   }
   for (const m of o.marks || []) {
     if (!m.p) continue;
     const X = P(m.p[0]), Y = P(m.p[1]);
     if (m.kind === "played") sq(X, Y, PAL[m.color]);
     else if (m.kind === "ring") ring(ctx, X, Y, r + 1, PAL.green, Math.max(2, Math.round(c / 14)));
-    else if (m.kind === "num") {
-      const sc = Math.max(1, Math.floor(r / 6)), t = String(m.num);
-      tiny(ctx, t, X - Math.floor(tinyW(t) * sc / 2), Y - Math.floor(5 * sc / 2), m.c === 1 ? PAL.box : PAL.text, sc);
-    }
+    else if (m.kind === "num") drawText(ctx, String(m.num), X, Y, m.c === 1 ? PAL.box : PAL.text, Math.max(1, Math.floor(r / 9)));
   }
   const k = o.cursor;
   if (k) {
@@ -376,18 +382,11 @@ function setSize(d, sizes) {
 class TitleScene {
   draw() {
     page("FLIP GO", "an OGS client", `<div id="tb" class="tboard" data-k="START"></div><div class="press blink" data-k="START">PRESS START</div>`, { big: true });
-    const A = 200, cell = 22, b = 12, cv = mkCanvas(A, A), ctx = cv.getContext("2d");
-    px(ctx, PAL.wood, 0, 0, A, A);
-    px(ctx, PAL.line, 0, 0, A, 1); px(ctx, PAL.line, 0, A - 1, A, 1); px(ctx, PAL.line, 0, 0, 1, A); px(ctx, PAL.line, A - 1, 0, 1, A);
-    for (let i = 0; i < 9; i++) { px(ctx, PAL.line, b, b + i * cell, cell * 8 + 1, 1); px(ctx, PAL.line, b + i * cell, b, 1, cell * 8 + 1); }
-    for (const [x, y, c] of [[2, 2, 1], [6, 2, 2], [4, 4, 1], [2, 6, 2], [6, 6, 1]]) {
-      ctx.drawImage(shadow(9), b + x * cell - 8, b + y * cell - 8);
-      ctx.drawImage(sprite(9, c), b + x * cell - 9, b + y * cell - 9);
-    }
+    const cv = mkCanvas(1, 1, "board"), b = Array.from({ length: 9 }, () => Array(9).fill(0));
+    for (const [x, y, c] of [[2, 2, 1], [6, 2, 2], [4, 4, 1], [2, 6, 2], [6, 6, 1]]) b[y][x] = c;
     document.getElementById("tb").appendChild(cv);
-    const w = Math.min(window.innerWidth - 40, window.innerHeight * 0.45, 420), dpr = window.devicePixelRatio || 1;
-    const k = Math.max(1, Math.floor(w * dpr / A));
-    cv.style.width = cv.style.height = (A * k / dpr) + "px";
+    fitBoard(cv, Math.min(window.innerWidth - 40, window.innerHeight * 0.45, 420));
+    drawBoard(cv, 9, b, { plain: true });
   }
   status() { return S ? `v ${esc(S.home.version)}` : ""; }
   key(k) { if (k === "A" || k === "START") go(new GamesScene()); }
