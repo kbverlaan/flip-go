@@ -2,7 +2,7 @@
 
 **Wat:** FlipGo's offline spel in de browser: de bergenladder (KataGo humanlike-net + b6-scheidsrechter, GNU Go), passen/opgeven/tellen, CONTINUE en de review met WALK. Eén speler, één pot tegelijk. Desktop: muis of toetsen zoals FlipGo (pijltjes, Enter, Backspace, R, P). Telefoon: tik = voorbeeldsteen, nog een keer tikken of PLAY = zet, slepen schuift de steen.
 **Code:** deze map; de rekenlogica is die van FlipGo (`goban`, `gtp`, `judge`, `review`, `analyse` in de repo-root), alleen het tekenen gebeurt in `web/static/`. Zie "Targets" in de README in de root.
-**Waar:** de server Basilius, stack `flipgo`, alleen via de tailnet: `http://basilius:8080`.
+**Waar:** de server Basilius, stack `flipgo`, alleen via de tailnet: `http://<tailnet-IP van de server>:8080`. De naam `basilius` werkt alleen op apparaten waar Tailscale DNS aanstaat (`tailscale set --accept-dns=true`, op iOS standaard aan).
 **Versie:** de image-tag `<datum>-<sha>`, onderaan het menu en in `/health`.
 **Deploy-venster:** altijd (één gebruiker, geen afhankelijken); de bouw liever niet tijdens een zware job van een andere stack.
 
