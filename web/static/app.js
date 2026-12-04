@@ -942,14 +942,24 @@ class ReviewScene {
   summary() {
     const R = this.R, nm = this.names(), me = this.human, f = (v) => (v == null ? "-" : Math.round(v));
     let t = `<div class="box pane"><div class="hd"><span>GAME REVIEW</span><span class="${R.won ? "grn" : "acc"}">${R.won ? "won" : "lost"}</span></div><div id="graph"></div></div>`;
-    t += `<div class="box pane"><div class="tbl"><span></span><span class="nm">${clip(nm[me - 1], 8)}</span><span class="nm">${clip(nm[2 - me], 8)}</span>` +
+    t += this.tables();
+    t += `<div class="box startbtn" data-k="A">START REVIEW</div>`;
+    return t;
+  }
+  // Accuracy per speler en per fase; tijdens het bladeren staat de fase van de huidige zet voorop.
+  tables(cur = null) {
+    const R = this.R, nm = this.names(), me = this.human, f = (v) => (v == null ? "-" : Math.round(v));
+    const head = `<span></span><span class="nm">${clip(nm[me - 1], 8)}</span><span class="nm">${clip(nm[2 - me], 8)}</span>`;
+    let t = `<div class="box pane"><div class="tbl">${cur ? "" : head}` +
       `<span>Accuracy</span><span class="accb me">${f(this.acc.me)}</span><span class="accb">${f(this.acc.opp)}</span>` +
       R.classes.map(([k, lab]) => `<span class="lb"><span class="sq" style="background:${css(CLS_COL[k])}"></span>${esc(lab)}</span>` +
         `<span class="r">${(R.me || {})[k] || 0}</span><span class="r">${(R.opp || {})[k] || 0}</span>`).join("") + `</div></div>`;
-    t += `<div class="box pane"><div class="tbl">` + PHASES.map(([ph, lab]) =>
-      `<span>${lab}</span><span class="r">${f(this.phase[ph].me)}</span><span class="r">${f(this.phase[ph].opp)}</span>`).join("") + `</div></div>`;
-    t += `<div class="box startbtn" data-k="A">START REVIEW</div>`;
-    return t;
+    const phases = `<div class="box pane"><div class="tbl">${cur ? head : ""}` + PHASES.map(([ph, lab]) => {
+      const d = cur && ph !== cur ? ' class="dim"' : "", r = cur && ph !== cur ? ' class="r dim"' : ' class="r"';
+      return `<span${d}>${ph === cur ? '<span class="tri"></span> ' : ""}${lab}</span>` +
+        `<span${r}>${f(this.phase[ph].me)}</span><span${r}>${f(this.phase[ph].opp)}</span>`;
+    }).join("") + `</div></div>`;
+    return cur ? phases + t : t + phases;        // bladeren: eerst hoe deze fase ging
   }
   walkPanel() {
     const R = this.R, n = R.size, t = this.t, row = this.rows[t], c = colorAt(t, this.H);
@@ -978,6 +988,7 @@ class ReviewScene {
     p += `<div class="box moves">${mv}</div>`;
     p += `<div class="nav"><div class="box" data-k="home"><span class="bar-ic"></span>${ar("l")}</div><div class="box" data-k="l">${ar("l")}</div>` +
       `<div class="box" data-k="r">${ar("r")}</div><div class="box" data-k="end">${ar("r")}<span class="bar-ic"></span></div></div>`;
+    p += this.tables(row ? row.phase : null);       // de samenvatting eronder, met de fase van deze zet
     return p;
   }
   bad() { return Object.values(this.rows).filter((r) => r.col === this.human && this.R.bad.includes(r.cls)).map((r) => r.t).sort((a, b) => a - b); }
