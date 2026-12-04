@@ -66,9 +66,9 @@ class OnlineGame:
                     return {"main": t.get("thinking_time"), "periods": t.get("periods") or 0,
                             "ptime": t.get("period_time") or 0}
                 return {"main": t if isinstance(t, (int, float)) else None, "periods": 0, "ptime": 0}
-            exp = clk["expiration"] / 1000 if clk.get("expiration") else None
-            clock = {"sides": [side("black_time"), side("white_time")], "exp": exp,
-                     "run": (1 if cur == black_id else 2) if phase == "play" and exp else None}
+            since = ogs.clock_since(clk)
+            clock = {"sides": [side("black_time"), side("white_time")], "since": since,
+                     "run": (1 if cur == black_id else 2) if phase == "play" and since else None}
             mine = cur == me_id
             passed = bool(moves) and moves[-1][0] < 0 and phase == "play"
             self.snap = dict(
@@ -183,14 +183,13 @@ class OnlineGame:
 
     @staticmethod
     def _clock(s):
-        """Resterende tijd per kleur op dit moment. OGS geeft de tijd bij de laatste zet en
-        'expiration': wanneer de klok van wie aan zet is afloopt, byo-yomi-periodes inbegrepen.
-        left < 0 = zoveel seconden in de periodes (de pagina rekent periode en rest uit)."""
+        """Resterende tijd per kleur op dit moment: de bedenktijd bij de laatste zet, en voor wie
+        aan zet is min de tijd sindsdien (ogs.clock_since). left < 0 = zoveel seconden in de
+        byo-yomi-periodes (de pagina rekent periode en rest uit)."""
         k = s["clock"]
         left = [sd["main"] for sd in k["sides"]]
         if k["run"]:
-            sd = k["sides"][k["run"] - 1]
-            left[k["run"] - 1] = k["exp"] - time.time() - sd["periods"] * sd["ptime"]
+            left[k["run"] - 1] = (left[k["run"] - 1] or 0) - (time.time() - k["since"])
         return {"left": left, "periods": [sd["periods"] for sd in k["sides"]],
                 "ptime": [sd["ptime"] for sd in k["sides"]], "run": k["run"]}
 

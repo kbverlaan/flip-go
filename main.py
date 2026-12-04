@@ -749,8 +749,12 @@ class GameScene:
                     return t.get("thinking_time")
                 return t if isinstance(t, (int, float)) else None
             bt, wt = side_time("black_time"), side_time("white_time")
-            if clk.get("expiration"):
-                rem = clk["expiration"] / 1000 - time.time()
+            since = ogs.clock_since(clk)     # None bij de eerste zet: de klok loopt dan niet
+            if since:
+                t = clk.get("black_time" if cur == black_id else "white_time")
+                t = t if isinstance(t, dict) else {"thinking_time": t or 0}
+                rem = ((t.get("thinking_time") or 0) + (t.get("periods") or 0) * (t.get("period_time") or 0)
+                       - (time.time() - since))   # byo-yomi: periodes tellen mee, zoals voorheen
                 if cur == black_id:
                     bt = rem
                 else:

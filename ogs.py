@@ -141,6 +141,16 @@ def speed_label(sp):
     return "daily" if sp == "correspondence" else (sp or "?")
 
 
+def clock_since(clk):
+    """Vanaf wanneer (s) de klok van wie aan zet loopt, of None als hij stilstaat.
+    Zoals OGS zelf (goban, computeNewPlayerClock): bedenktijd bij de laatste zet min de tijd
+    sindsdien. Niet 'expiration': bij de eerste zet is dat de starttimer (dan vervalt de pot),
+    en in start_mode loopt de bedenktijd nog niet."""
+    if clk.get("start_mode") or not clk.get("last_move"):
+        return None
+    return clk["last_move"] / 1000
+
+
 def format_outcome(winner_is_black, outcome):
     """'5.5 points' -> 'B+5.5'; 'Resignation' -> 'W+R'."""
     if not outcome:
