@@ -60,18 +60,15 @@ class OnlineGame:
             cur = clk.get("current_player")
             phase = gd.get("phase", "play")
 
-            def side_time(k):
+            def side(k):              # bedenktijd bij de laatste zet (+ byo-yomi-periodes)
                 t = clk.get(k)
                 if isinstance(t, dict):
-                    return t.get("thinking_time")
-                return t if isinstance(t, (int, float)) else None
-            bt, wt = side_time("black_time"), side_time("white_time")
-            if clk.get("expiration"):
-                rem = clk["expiration"] / 1000 - time.time()
-                if cur == black_id:
-                    bt = rem
-                else:
-                    wt = rem
+                    return {"main": t.get("thinking_time"), "periods": t.get("periods") or 0,
+                            "ptime": t.get("period_time") or 0}
+                return {"main": t if isinstance(t, (int, float)) else None, "periods": 0, "ptime": 0}
+            exp = clk["expiration"] / 1000 if clk.get("expiration") else None
+            clock = {"sides": [side("black_time"), side("white_time")], "exp": exp,
+                     "run": (1 if cur == black_id else 2) if phase == "play" and exp else None}
             mine = cur == me_id
             passed = bool(moves) and moves[-1][0] < 0 and phase == "play"
             self.snap = dict(
@@ -84,7 +81,7 @@ class OnlineGame:
                 phase=phase, outcome=gd.get("outcome", ""), winner_id=gd.get("winner"),
                 black_id=black_id, me_id=me_id, human=1 if black_id == me_id else 2,
                 my_turn=mine and phase == "play", turn=1 if cur == black_id else 2,
-                times=[fmt_time(bt), fmt_time(wt)],
+                clock=clock,
                 msg=("The end." if phase == "finished" else "Counting" if phase == "stone removal" else
                      "Opp passed" if passed and mine else "Your move." if mine else "Waiting..."))
             self.note = None
@@ -184,6 +181,19 @@ class OnlineGame:
             return {"state": "analysing", "p": 0.0}
         return {"state": "error", "error": "game too short" if st == "too short" else st}
 
+    @staticmethod
+    def _clock(s):
+        """Resterende tijd per kleur op dit moment. OGS geeft de tijd bij de laatste zet en
+        'expiration': wanneer de klok van wie aan zet is afloopt, byo-yomi-periodes inbegrepen.
+        left < 0 = zoveel seconden in de periodes (de pagina rekent periode en rest uit)."""
+        k = s["clock"]
+        left = [sd["main"] for sd in k["sides"]]
+        if k["run"]:
+            sd = k["sides"][k["run"] - 1]
+            left[k["run"] - 1] = k["exp"] - time.time() - sd["periods"] * sd["ptime"]
+        return {"left": left, "periods": [sd["periods"] for sd in k["sides"]],
+                "ptime": [sd["ptime"] for sd in k["sides"]], "run": k["run"]}
+
     def state(self):
         self.touched = time.monotonic()
         s = self.snap
@@ -192,7 +202,7 @@ class OnlineGame:
                     "caps": [0, 0], "last": None, "turn": 1, "my_turn": False, "busy": True,
                     "msg": self.note or "Loading...", "moves": 0, "names": ["", ""], "times": ["", ""],
                     "phase": "play", "result": None, "review": None, "human": 1, "loading": None}
-        result = None
+        result, clk = None, self._clock(s)
         if s["phase"] == "finished":
             won_black = s["winner_id"] == s["black_id"]
             result = {"winner": 1 if won_black else 2,
@@ -200,7 +210,8 @@ class OnlineGame:
         return {
             "kind": "ogs", "gid": self.gid, "key": self.key, "size": s["size"],
             "handicap": s["handicap"], "komi": s["komi"], "rules": s["rules"], "speed": s["speed"],
-            "human": s["human"], "names": s["names"], "ranks": s["ranks"], "times": s["times"],
+            "human": s["human"], "names": s["names"], "ranks": s["ranks"], "clock": clk,
+            "times": [fmt_time(v) for v in clk["left"]],
             "board": s["board"], "caps": s["caps"], "last": s["last"], "turn": s["turn"],
             "my_turn": s["my_turn"] and not self.busy, "busy": self.busy,
             "msg": self.note or s["msg"], "moves": s["nmoves"], "phase": s["phase"],

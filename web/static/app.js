@@ -47,8 +47,8 @@ async function api(path, body) {
     return { ok: false, status: 0, data: null };
   }
 }
-let S = null;                // laatste /api/state: {home, game, found}
-async function loadState() { const r = await api("/api/state"); if (r.ok) { S = r.data; setFound(S.found); } return S; }
+let S = null, S_AT = 0;      // laatste /api/state: {home, game, found}, en wanneer die binnenkwam
+async function loadState() { const r = await api("/api/state"); if (r.ok) { S = r.data; S_AT = performance.now(); setFound(S.found); } return S; }
 
 // ---------- scènes (zoals op de Flip: één scherm tegelijk) ----------
 let scene = null, timer = null, gen = 0;
@@ -121,6 +121,27 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && sc
 
 const stoneSound = new Audio("/stone.wav");
 function sound() { try { stoneSound.currentTime = 0; stoneSound.play().catch(() => {}); } catch (e) { /* geen geluid */ } }
+// Pot gevonden: twee korte piepjes (blokgolf, past bij de pixelstijl). iOS speelt geluid pas na een
+// tik van jou; de eerste tik of toets ontgrendelt het daarom alvast.
+let AC = null;
+function unlockAudio() {
+  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  if (AC.state === "suspended") AC.resume();
+}
+document.addEventListener("pointerdown", unlockAudio);
+document.addEventListener("keydown", unlockAudio);
+function chime() {
+  if (!AC || AC.state !== "running") return sound();
+  const t0 = AC.currentTime + 0.02;
+  for (const [f, d] of [[660, 0], [990, 0.13]]) {
+    const o = AC.createOscillator(), v = AC.createGain();
+    o.type = "square"; o.frequency.value = f;
+    v.gain.setValueAtTime(0.06, t0 + d);
+    v.gain.exponentialRampToValueAtTime(0.001, t0 + d + 0.12);
+    o.connect(v).connect(AC.destination);
+    o.start(t0 + d); o.stop(t0 + d + 0.13);
+  }
+}
 
 // ---------- bouwstenen (retro.py) ----------
 const ar = (d) => `<span class="ar ${d}"></span>`;
@@ -410,6 +431,27 @@ function fmtTime(sec) {
   if (sec >= 3600) return `${Math.floor(sec / 3600)}h`;
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }
+// Klok van een online pot. De server geeft de resterende tijd op het moment van de stand; de pagina
+// telt voor wie aan zet is zelf per seconde door. Byo-yomi: '28s (3)' = deze periode + periodes over.
+function clockText(g, c) {
+  const k = g.clock;
+  if (!k) return g.times[c - 1] || "";
+  let left = k.left[c - 1];
+  if (left == null) return "";
+  if (k.run === c) left -= (performance.now() - S_AT) / 1000;
+  const per = k.periods[c - 1], pt = k.ptime[c - 1];
+  if (per && pt && left <= 0) {
+    const p = per - Math.floor(-left / pt);
+    return p > 0 ? `${Math.ceil(pt - (-left % pt))}s (${p})` : "0:00";
+  }
+  return fmtTime(left);
+}
+setInterval(() => {                       // alleen de lopende klok bijwerken, niet het hele scherm
+  const g = S && S.game, k = g && g.clock;
+  if (!k || !k.run || !(scene instanceof GameScene)) return;
+  const el = document.querySelector(`#p${k.run} .t`);
+  if (el) el.textContent = clockText(g, k.run);
+}, 500);
 function setSize(d, sizes) {
   const i = sizes.indexOf(prefs.size);
   prefs.size = sizes[Math.max(0, Math.min(sizes.length - 1, (i < 0 ? 0 : i) + d))];
@@ -683,7 +725,7 @@ class GameScene {
       const el = document.getElementById("p" + c), on = playing && g.turn === c;
       el.innerHTML = `${on ? '<span class="tri mv"></span>' : ""}<div class="l1">${stoneImg(c)}<span class="nm">${clip(g.names[c - 1], 12)}</span>` +
         `<span class="dim">${esc((g.ranks || [])[c - 1] || "")}</span></div>` +
-        `<div class="l2"><span>c:${g.caps[c - 1]}</span><span class="t${on ? " on" : ""}">${esc(g.times[c - 1] || "")}</span></div>`;
+        `<div class="l2"><span>c:${g.caps[c - 1]}</span><span class="t${on ? " on" : ""}">${esc(clockText(g, c))}</span></div>`;
       // past naam + rang niet op één regel: naam inkorten op hele letters, de rang blijft staan
       const l1 = el.querySelector(".l1"), nm = l1.querySelector(".nm"), full = String(g.names[c - 1] ?? "").slice(0, 12);
       for (let n = full.length; l1.scrollWidth > l1.clientWidth && n > 3;) nm.textContent = full.slice(0, --n) + ".";
@@ -1175,7 +1217,7 @@ function setFound(f) { FOUND = f || null; showPop(); }
 function showPop() {
   const f = FOUND;
   if (!f || f.game === shut) { pop.hidden = true; return; }
-  if (f.game !== heardPop) { heardPop = f.game; sound(); }
+  if (f.game !== heardPop) { heardPop = f.game; chime(); }
   const what = [f.size && `${f.size}x${f.size}`, f.speed].filter(Boolean).join(" ");
   pop.innerHTML = `<div class="box"><div class="acc">new game!</div><div>vs ${clip(f.opp, 12)}</div>` +
     `<div class="dim">${esc(what)}</div><div class="btns"><span data-k="Y">${kb("Y", "play")}</span>` +
