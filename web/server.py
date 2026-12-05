@@ -14,6 +14,7 @@ de engines uit (komen terug bij de volgende zet).
 """
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -415,8 +416,13 @@ def main():
     threading.Thread(target=idle_reaper, daemon=True).start()
     if have_ogs():
         ogs.seeker.start()                     # volgt zoekopdrachten, ook als de browser dicht is
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"web: http://0.0.0.0:{PORT}  bots: {[b[0] for b in gtp.available()]}  ogs: {have_ogs()}", flush=True)
+    host = os.environ.get("HOST", "0.0.0.0")   # '::' = IPv4 én IPv6 (privénetwerk van Railway)
+
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+    srv = Server((host, PORT), Handler)
+    print(f"web: http://[{host}]:{PORT}  bots: {[b[0] for b in gtp.available()]}  ogs: {have_ogs()}", flush=True)
     srv.serve_forever()
 
 
